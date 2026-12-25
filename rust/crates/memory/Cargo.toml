@@ -1,0 +1,16 @@
+[package]
+name = "clanker-memory"
+description = "Word-web episodic memory: durable storage, associative recall, affect-matched selection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clanker-vadugwi = { path = "../vadugwi" }
+clanker-dynamics = { path = "../dynamics" }
+
+[dev-dependencies]
+clanker-testkit = { path = "../testkit" }

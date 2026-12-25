@@ -1,0 +1,9 @@
+[package]
+name = "clanker-testkit"
+description = "Deterministic generators and hashes shared by the test suites and the Python golden generator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

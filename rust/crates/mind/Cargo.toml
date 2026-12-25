@@ -1,0 +1,17 @@
+[package]
+name = "clanker-mind"
+description = "The conversation loop: hear, remember, learn, and answer from memory, under a disposition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clanker-vadugwi = { path = "../vadugwi" }
+clanker-dynamics = { path = "../dynamics" }
+clanker-memory = { path = "../memory" }
+
+[dev-dependencies]
+clanker-testkit = { path = "../testkit" }

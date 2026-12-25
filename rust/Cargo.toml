@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/testkit", "crates/vadugwi", "crates/dynamics", "crates/memory", "crates/mind"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+# The suites run tens of millions of cases; unoptimized they take minutes.
+[profile.test]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1

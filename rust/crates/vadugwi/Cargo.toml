@@ -1,0 +1,12 @@
+[package]
+name = "clanker-vadugwi"
+description = "The 7-byte VADUGWI coordinate: axes, quantization, intent landmarks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+clanker-testkit = { path = "../testkit" }

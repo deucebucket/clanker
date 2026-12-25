@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<title>Clanker: live trace</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #101418; --panel: #161B21; --raised: #1C232B; --line: #2A323C; --text: #D9E0E8; --dim: #8593A4;
+  --signal: #F2A33A; --hot: #FFE7B3; --you: #5AA9E6; --land: #58C4A0; --mind: #B9C4D0;
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 var(--font); -webkit-text-size-adjust: 100%; }
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+
+.app { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+.bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0; }
+.bar h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
+.bar h1 span { color: var(--dim); font-weight: 400; }
+.stats { display: flex; gap: 18px; color: var(--dim); font-size: 13px; overflow: hidden; white-space: nowrap; }
+.stats b { color: var(--text); font-weight: 500; }
+.bar .spacer { flex: 1; }
+.ghost { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; font-size: 13px; color: var(--dim); cursor: pointer; white-space: nowrap; }
+.ghost:hover { color: var(--text); border-color: var(--dim); }
+
+.tabs { display: none; }
+.stage { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
+.scan { position: relative; min-height: 0; background:
+  linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 48px,
+  linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 48px 100%, #0C1013; background-blend-mode: normal; }
+.scan::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, rgba(12, 16, 19, 0) 30%, #0C1013 78%); pointer-events: none; }
+#brain { position: relative; display: block; width: 100%; height: 100%; }
+#brain text { font-family: var(--font); }
+.tissue { fill: url(#tissue); stroke: #6B7785; stroke-width: 1.4; }
+.lobe { fill: rgba(255, 255, 255, .035); stroke: #56616E; stroke-width: 1.1; }
+.sulcus { fill: none; stroke: #3B4551; stroke-width: 1.1; stroke-linecap: round; }
+.sulcus.major { stroke: #5A6573; stroke-width: 1.5; }
+.tract { fill: none; stroke: #2F3944; stroke-width: 1; }
+.trace { fill: none; stroke: var(--signal); stroke-width: 2.2; stroke-linecap: round; opacity: 0; filter: url(#soft); }
+.site .heat { opacity: 0; transition: opacity .5s; }
+.site.on .heat { opacity: 1; transition: opacity .12s; }
+.site.was .heat { opacity: .28; }
+.site .pin { fill: #0C1013; stroke: #8E9AA8; stroke-width: 1.3; }
+.site.on .pin { stroke: var(--hot); fill: var(--signal); }
+.site text.name { fill: var(--text); font-size: 14px; font-weight: 600; }
+.site text.got { fill: var(--dim); font-size: 12px; }
+.site.on text.got { fill: var(--hot); }
+.word { font-size: 12.5px; fill: var(--hot); opacity: 0; transition: opacity .4s; }
+.wordline { stroke: var(--signal); stroke-width: .8; opacity: .55; }
+.corner { position: absolute; font-size: 11.5px; color: var(--dim); pointer-events: none; }
+.corner.tl { left: 12px; top: 10px; } .corner.tr { right: 12px; top: 10px; text-align: right; } .corner.bl { left: 12px; bottom: 8px; }
+#now { position: absolute; right: 12px; bottom: 8px; left: 40%; text-align: right; font-size: 12.5px; color: var(--hot); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.readout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); border-top: 1px solid var(--line); background: var(--panel); }
+.block { padding: 10px 14px 12px; min-width: 0; }
+.block + .block { border-left: 1px solid var(--line); }
+.block h2 { margin: 0 0 8px; font-size: 12.5px; font-weight: 600; color: var(--dim); display: flex; justify-content: space-between; gap: 10px; }
+.legend { display: flex; gap: 10px; font-weight: 400; flex-wrap: wrap; justify-content: flex-end; }
+.legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; }
+.chan { display: grid; grid-template-columns: 74px minmax(0, 1fr) 30px; gap: 0 8px; align-items: center; height: 19px; font-size: 12.5px; }
+.chan .rail { position: relative; height: 1px; background: #3B4551; }
+.chan .rail::before { content: ""; position: absolute; left: 50%; top: -3px; height: 7px; border-left: 1px solid #3B4551; }
+.chan .m { position: absolute; top: -4px; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; left: 50%; opacity: 0; transition: left .6s cubic-bezier(.2,.8,.2,1), opacity .3s; }
+.chan .m.you { background: var(--you); } .chan .m.land { background: var(--land); } .chan .m.mind { background: var(--mind); width: 7px; height: 7px; top: -3px; margin-left: -3.5px; border-radius: 1px; }
+.chan .m.aim { background: none; border: 1.5px solid var(--signal); transform: rotate(45deg); border-radius: 0; }
+.chan span:last-child { color: var(--dim); text-align: right; }
+.drafts { display: grid; gap: 3px; max-height: 138px; overflow: auto; }
+.draft { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; font-size: 12.5px; color: var(--dim); padding: 2px 6px; border-left: 2px solid transparent; position: relative; }
+.draft::after { content: ""; position: absolute; left: 0; bottom: 0; height: 1px; width: var(--w, 0%); background: var(--dim); transition: width .7s; }
+.draft span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.draft em { font-style: normal; text-align: right; }
+.draft.win { color: var(--text); border-left-color: var(--land); background: rgba(88, 196, 160, .07); }
+.draft.win::after { background: var(--land); }
+.draft.bad::after { background: #A8606A; }
+.none { color: var(--dim); font-size: 12.5px; }
+
+.chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); position: relative; }
+#log { flex: 1; overflow-y: auto; padding: 16px 14px 8px; display: flex; flex-direction: column; gap: 10px; overscroll-behavior: contain; }
+.hello { margin: auto; max-width: 34ch; color: var(--dim); text-align: center; }
+.hello b { display: block; color: var(--text); font-size: 17px; font-weight: 600; margin-bottom: 6px; }
+.msg { max-width: 88%; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); }
+.msg .by { font-size: 11.5px; color: var(--dim); margin-bottom: 2px; }
+.msg .words { font-size: 15.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.msg.you { align-self: flex-end; background: #1B2733; border-color: #2B3D50; }
+.msg.memory { align-self: flex-start; border-left: 2px solid var(--signal); }
+.msg.own { align-self: flex-start; border-left: 2px solid var(--land); }
+.msg.quiet { align-self: flex-start; color: var(--dim); border-style: dashed; }
+.msg .meta { margin-top: 5px; font-size: 11.5px; color: var(--dim); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.parts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 7px; padding-top: 7px; border-top: 1px solid #2B3D50; }
+.part { display: inline-flex; flex-direction: column; font-size: 12.5px; line-height: 1.25; }
+.part b { font-weight: 500; }
+.part i { font-style: normal; font-size: 10.5px; color: var(--dim); }
+.part.action i { color: var(--signal); } .part.thing i { color: var(--land); } .part.describer i { color: var(--you); }
+.msg .meta .tag { border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; }
+.caret::after { content: ""; display: inline-block; width: 1.5px; height: 1em; background: currentColor; margin-left: 1px; vertical-align: -2px; animation: blink .8s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.busy { align-self: flex-start; font-size: 12.5px; color: var(--dim); padding: 2px 4px; }
+#notice { margin: 0; padding: 0 14px 6px; font-size: 11.5px; color: var(--dim); }
+#oops { color: #E08A8A; font-size: 12.5px; padding: 0 14px; }
+form#say { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 6px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
+input, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 11px; min-width: 0; font-size: 16px; }
+input::placeholder, textarea::placeholder { color: #5F6C7B; }
+.go { background: var(--text); color: #101418; border: 0; border-radius: 6px; padding: 0 16px; font-weight: 600; cursor: pointer; min-height: 42px; }
+.go[disabled] { opacity: .45; cursor: wait; }
+#shelf { position: absolute; left: 10px; right: 10px; top: 10px; z-index: 5; display: none; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); box-shadow: 0 18px 50px rgba(0, 0, 0, .6); }
+#shelf.open { display: grid; }
+#shelf textarea { min-height: 120px; resize: vertical; }
+#shelf .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--dim); }
+#readit { padding: 8px 14px; min-height: 0; }
+
+/* Fold open, small tablets: two panes, tighter */
+@media (max-width: 1099px) {
+  .app { grid-template-columns: minmax(0, 1.1fr) minmax(300px, 1fr); }
+  .readout { grid-template-columns: 1fr; }
+  .block + .block { border-left: 0; border-top: 1px solid var(--line); }
+  .drafts { max-height: 96px; }
+  .stats span:nth-child(n+3) { display: none; }
+  .site text.got, .corner.bl { display: none; }
+  .site text.name { font-size: 21px; }
+  .word { font-size: 19px; }
+}
+/* Phones and the fold's cover screen: one column, brain pinned on top, tabs below */
+@media (max-width: 699px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .bar { padding: 8px 12px; gap: 10px; }
+  .stats span:nth-child(n+2) { display: none; }
+  .stage { display: contents; }
+  .scan { grid-row: 2; height: 31dvh; min-height: 170px; border-bottom: 1px solid var(--line); }
+  #brain text, .corner.tr, .corner.bl { display: none; }
+  #now { left: 12px; text-align: left; }
+  .tabs { grid-row: 3; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--panel); border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 9px 4px; color: var(--dim); font-size: 13.5px; cursor: pointer; }
+  .tabs button[aria-selected=true] { color: var(--text); border-bottom-color: var(--signal); }
+  .readout, .chat { grid-row: 4; grid-column: 1; min-height: 0; }
+  .readout { display: block; border-top: 0; overflow: auto; }
+  .readout .block { display: none; border: 0; padding: 14px; }
+  .drafts { max-height: none; }
+  .chan { height: 26px; font-size: 13.5px; }
+  .draft { font-size: 13.5px; padding: 5px 6px; }
+  .draft span { white-space: normal; }
+  body[data-tab=chat] .readout { display: none; }
+  body[data-tab=signals] .chat, body[data-tab=drafts] .chat { display: none; }
+  body[data-tab=signals] #signals, body[data-tab=drafts] #draftsblock { display: block; }
+  form#say { grid-template-columns: 64px minmax(0, 1fr) auto; }
+  .msg { max-width: 94%; }
+}
+@media (max-width: 699px) and (max-height: 560px) { .scan { height: 24dvh; min-height: 120px; } }
+@media (prefers-reduced-motion: reduce) { .caret::after { animation: none; } .chan .m, .draft::after, .site .heat { transition: none; } }
+</style>
+</head>
+<body data-tab="chat">
+<div class="app">
+  <header class="bar">
+    <h1>Clanker <span>live trace</span></h1>
+    <div class="stats num" id="stats" aria-live="polite"></div>
+    <div class="spacer"></div>
+    <button class="ghost" id="shelfbtn" type="button" aria-expanded="false">Give it a book</button>
+  </header>
+
+  <section class="stage" aria-label="The mind at work">
+    <div class="scan">
+      <svg id="brain" viewBox="0 0 900 620" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Side view of a brain. Each reply is traced from hearing, through feeling, the word web and memory, to aim, voice and judge, then to learning.">
+        <defs>
+          <radialGradient id="tissue" cx="46%" cy="42%" r="65%"><stop offset="0" stop-color="#39424D"/><stop offset="1" stop-color="#1B2128"/></radialGradient>
+          <radialGradient id="heat"><stop offset="0" stop-color="#FFF6DD"/><stop offset=".25" stop-color="#F2A33A" stop-opacity=".9"/><stop offset=".6" stop-color="#C8501E" stop-opacity=".35"/><stop offset="1" stop-color="#C8501E" stop-opacity="0"/></radialGradient>
+          <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          <clipPath id="incortex"><path d="M158 338C140 262 196 168 300 124C380 90 500 84 590 104C690 126 772 196 786 286C794 340 770 392 716 412C690 422 650 424 618 418C590 446 520 456 470 444C430 470 350 470 310 440C262 446 214 430 190 396C170 380 160 360 158 338Z"/></clipPath>
+          <clipPath id="incereb"><path d="M606 438C650 418 750 418 780 452C800 486 766 528 700 532C646 534 604 500 606 438Z"/></clipPath>
+        </defs>
+        <path class="tissue" d="M560 448C566 500 584 556 604 606L640 598C624 556 614 504 606 452Z"/>
+        <path class="tissue" d="M158 338C140 262 196 168 300 124C380 90 500 84 590 104C690 126 772 196 786 286C794 340 770 392 716 412C690 422 650 424 618 418C590 446 520 456 470 444C430 470 350 470 310 440C262 446 214 430 190 396C170 380 160 360 158 338Z"/>
+        <g id="sulci" clip-path="url(#incortex)"></g>
+        <path class="lobe" d="M296 396C340 372 470 370 562 392C604 404 612 434 570 448C500 468 380 470 318 448C284 436 276 408 296 396Z"/>
+        <path class="sulcus major" d="M250 388C330 360 470 356 600 384"/>
+        <path class="sulcus major" d="M452 98C470 170 500 250 520 352"/>
+        <path class="sulcus major" d="M660 150C640 220 650 300 690 400"/>
+        <path class="tissue" d="M606 438C650 418 750 418 780 452C800 486 766 528 700 532C646 534 604 500 606 438Z"/>
+        <g id="folia" clip-path="url(#incereb)"></g>
+        <g id="tracts"></g><g id="words"></g><g id="traces"></g><g id="sites"></g>
+      </svg>
+      <div class="corner tl">Sagittal view, schematic</div>
+      <div class="corner tr num" id="clock">no trace yet</div>
+      <div class="corner bl">Regions are functional stand-ins, not anatomy</div>
+      <div id="now" aria-live="polite"></div>
+    </div>
+    <div class="readout">
+      <div class="block" id="signals">
+        <h2>Seven scales <span class="legend"><span><i style="background:var(--you)"></i>you</span><span><i style="border:1.5px solid var(--signal);border-radius:0;transform:rotate(45deg)"></i>ideal reply</span><span><i style="background:var(--land)"></i>after reply</span><span><i style="background:var(--mind);border-radius:1px"></i>its mood</span></span></h2>
+        <div id="chans"></div>
+      </div>
+      <div class="block" id="draftsblock">
+        <h2>Drafts, scored by how far each would move you toward level</h2>
+        <div class="drafts" id="drafts"><div class="none">Nothing drafted yet.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" data-tab="chat" aria-selected="true">Chat</button>
+    <button role="tab" data-tab="signals" aria-selected="false">Signals</button>
+    <button role="tab" data-tab="drafts" aria-selected="false">Drafts</button>
+  </nav>
+
+  <section class="chat" aria-label="Conversation">
+    <form id="shelf">
+      <input id="title" aria-label="Title" placeholder="Title" required>
+      <div class="row"><label><input type="radio" name="kind" value="fiction" checked> A story (fiction)</label><label><input type="radio" name="kind" value="fact"> An account (fact)</label></div>
+      <textarea id="book" aria-label="Text to read" placeholder="Paste the text here" required></textarea>
+      <div class="row"><button class="go" id="readit">Read it</button><span id="readnote"></span></div>
+    </form>
+    <div id="log"><div class="hello"><b>Say something.</b>It reads how your words feel, recalls what fits, and answers. Each step is traced on the brain as it happens. No language model is involved.</div></div>
+    <p id="notice" hidden>Shared public demo. What you type is stored and learned from, so type nothing private. Your words are only told back to this browser.</p>
+    <div id="oops" role="alert"></div>
+    <form id="say">
+      <input id="who" aria-label="Your name" value="you" autocomplete="off" maxlength="24">
+      <input id="text" aria-label="What you say" placeholder="Say something" autocomplete="off" maxlength="400" enterkeyhint="send" required>
+      <button class="go" id="send">Send</button>
+    </form>
+  </section>
+</div>
+
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const svg = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const wait = ms => new Promise(r => setTimeout(r, still ? 0 : ms));
+const pct = x => (x >= 0 ? "+" : "") + Math.round(x * 100) + "%";
+const AXES = ["Valence", "Arousal", "Dominance", "Urgency", "Gravity", "Self-worth", "Intent"];
+
+const SITES = {
+  hear:   { x: 432, y: 414, name: "Hearing",     idle: "reads how words feel", side: -1 },
+  you:    { x: 646, y: 326, name: "Who you are", idle: "its picture of you", side: 1 },
+  feel:   { x: 480, y: 300, name: "Feeling",     idle: "its own mood", side: -1 },
+  web:    { x: 596, y: 214, name: "Word web",    idle: "words wake words", side: 1 },
+  memory: { x: 548, y: 420, name: "Memory",      idle: "what fits and helps", side: 1 },
+  aim:    { x: 236, y: 268, name: "Aim",         idle: "what a reply should feel like", side: 1 },
+  judge:  { x: 356, y: 178, name: "Judge",       idle: "reads its own drafts", side: 1 },
+  voice:  { x: 284, y: 352, name: "Voice",       idle: "builds sentences", side: 1 },
+  learn:  { x: 700, y: 478, name: "Learning",    idle: "measures how replies land", side: 1 },
+};
+const ROUTE = [["in", "hear"], ["hear", "you"], ["you", "feel"], ["feel", "web"], ["web", "memory"], ["memory", "aim"], ["aim", "voice"], ["voice", "judge"], ["judge", "voice"], ["voice", "out"], ["memory", "learn"]];
+const ENDS = { in: { x: 70, y: 540 }, out: { x: 120, y: 470 } };
+const tracts = {};
+
+function rand(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296; }
+function buildBrain() {
+  const r = rand(7), sulci = $("sulci");
+  for (let i = 0; i < 34; i++) {
+    const x0 = 170 + r() * 600, y0 = 110 + r() * 320, len = 70 + r() * 120, ang = -0.9 + r() * 1.8;
+    let d = `M${x0.toFixed(0)} ${y0.toFixed(0)}`;
+    for (let s = 1; s <= 4; s++) { const t = s / 4, wob = (r() - .5) * 26; d += `L${(x0 + Math.cos(ang) * len * t - Math.sin(ang) * wob).toFixed(0)} ${(y0 + Math.sin(ang) * len * t + Math.cos(ang) * wob).toFixed(0)}`; }
+    sulci.append(svg("path", { class: "sulcus", d, "stroke-linejoin": "round" }));
+  }
+  for (let k = 0; k < 9; k++) $("folia").append(svg("path", { class: "sulcus", d: `M600 ${440 + k * 11}C660 ${428 + k * 11} 740 ${430 + k * 11} 800 ${448 + k * 11}` }));
+  for (const [a, b] of ROUTE) {
+    const p = SITES[a] || ENDS[a], q = SITES[b] || ENDS[b];
+    const bend = a === "judge" ? -0.12 : 0.18, mx = (p.x + q.x) / 2 + (q.y - p.y) * bend, my = (p.y + q.y) / 2 - (q.x - p.x) * bend;
+    const d = `M${p.x} ${p.y}Q${mx} ${my} ${q.x} ${q.y}`;
+    $("tracts").append(svg("path", { class: "tract", d }));
+    const trace = svg("path", { class: "trace", d }); $("traces").append(trace); tracts[a + ">" + b] = trace;
+  }
+  for (const key in SITES) {
+    const s = SITES[key], g = svg("g", { class: "site" });
+    g.append(svg("circle", { class: "heat", cx: s.x, cy: s.y, r: 46, fill: "url(#heat)" }), svg("circle", { class: "pin", cx: s.x, cy: s.y, r: 4.5 }));
+    const anchor = s.side > 0 ? "start" : "end", tx = s.x + s.side * 12;
+    g.append(svg("text", { class: "name", x: tx, y: s.y - 3, "text-anchor": anchor }, s.name), s.got = svg("text", { class: "got num", x: tx, y: s.y + 12, "text-anchor": anchor }, s.idle));
+    $("sites").append(g); s.g = g;
+  }
+}
+async function run(a, b, ms = 380) {
+  const t = tracts[a + ">" + b]; if (still) return;
+  const len = t.getTotalLength(), seg = Math.min(90, len * .6);
+  t.style.strokeDasharray = `${seg} ${len + seg}`; t.style.opacity = 1;
+  const t0 = performance.now();
+  await new Promise(done => (function step(now) { const k = Math.min(1, (now - t0) / ms); t.style.strokeDashoffset = seg - (len + seg) * k; k < 1 ? requestAnimationFrame(step) : done(); })(t0));
+  t.style.opacity = 0;
+}
+function fire(key, text) {
+  const s = SITES[key]; s.g.classList.remove("was"); s.g.classList.add("on");
+  if (text) { s.got.textContent = text; $("now").textContent = s.name + ": " + text; }
+  setTimeout(() => { s.g.classList.remove("on"); s.g.classList.add("was"); }, 650);
+}
+function words(list) {
+  const box = $("words"); box.replaceChildren(); const s = SITES.web, shown = list.slice(0, 5);
+  shown.forEach((w, k) => {
+    const ang = -Math.PI * (0.12 + 0.76 * (shown.length === 1 ? .5 : k / (shown.length - 1))), r = 58 + (k % 2) * 20, x = s.x + Math.cos(ang) * r, y = s.y + Math.sin(ang) * r;
+    const t = svg("text", { class: "word", x, y: y - 4, "text-anchor": "middle" }, w);
+    box.append(svg("line", { class: "wordline", x1: s.x, y1: s.y, x2: x, y2: y }), t);
+    setTimeout(() => t.style.opacity = 1, still ? 0 : 70 * k);
+  });
+}
+
+const marks = {};
+function buildChans() {
+  AXES.forEach((name, k) => {
+    const row = el("div", "chan"), rail = el("div", "rail");
+    for (const key of ["mind", "aim", "land", "you"]) { const m = el("i", "m " + key); rail.append(m); (marks[key] ||= [])[k] = m; }
+    const val = el("span", "num", ""); row.append(el("span", null, name), rail, val); $("chans").append(row); (marks.val ||= [])[k] = val;
+  });
+}
+function mark(key, coord) { marks[key].forEach((m, k) => { m.style.opacity = coord ? 1 : 0; if (coord) m.style.left = (coord[k] / 255 * 100) + "%"; }); if (key === "you" && coord) marks.val.forEach((v, k) => v.textContent = coord[k]); }
+
+function bubble(kind, by, text) { const m = el("div", "msg " + kind); m.append(el("div", "by", by), el("div", "words", text)); $("log").append(m); $("log").scrollTop = 1e9; return m; }
+async function type(node, text) { if (still) { node.textContent = text; return; } node.classList.add("caret"); for (let i = 1; i <= text.length; i++) { node.textContent = text.slice(0, i); if (i % 6 === 0) $("log").scrollTop = 1e9; await wait(11); } node.classList.remove("caret"); $("log").scrollTop = 1e9; }
+function meta(m, parts) { const d = el("div", "meta num"); for (const p of parts) d.append(typeof p === "string" ? el("span", null, p) : p); m.append(d); $("log").scrollTop = 1e9; }
+
+function showState(st) {
+  mark("mind", st.own);
+  const mood = st.outlook > 0.2 ? "half full" : st.outlook < -0.2 ? "half empty" : "even";
+  const stats = $("stats"); stats.replaceChildren();
+  for (const [k, v] of [["memories", st.memories.toLocaleString()], ["words understood", st.understood.toLocaleString()], ["people", st.known], ["outlook", mood], ["replies measured", st.turns]]) { const s = el("span"); s.append(k + " ", el("b", null, v)); stats.append(s); }
+  $("shelfbtn").hidden = st.public; if (st.public) $("notice").hidden = false;
+}
+
+async function play(who, said, r, st, parts) {
+  const t0 = performance.now();
+  const mine = bubble("you", who, said); meta(mine, [`valence ${r.heard[0]}`, `arousal ${r.heard[1]}`, `urgency ${r.heard[3]}`]);
+  if (parts && parts.length) { const row = el("div", "parts"); for (const [w, part, seen] of parts) { const p = el("span", "part " + part + (seen ? "" : " fixed")); p.append(el("b", null, w), el("i", null, part)); row.append(p); } mine.append(row); $("log").scrollTop = 1e9; }
+  const busy = el("div", "busy", "tracing\u2026"); $("log").append(busy); $("log").scrollTop = 1e9;
+  for (const k in SITES) SITES[k].g.classList.remove("was", "on");
+  $("words").replaceChildren(); $("clock").textContent = "tracing";
+
+  await run("in", "hear"); fire("hear", `valence ${r.heard[0]}, intent ${r.heard[6]}`);
+  await run("hear", "you"); fire("you", `valence ${r.speaker[0]}, worth ${r.speaker[5]}`); mark("you", r.speaker);
+  await run("you", "feel"); fire("feel", `valence ${r.own[0]}, gravity ${r.own[4]}`); mark("mind", r.own);
+  const lit = r.memory ? r.memory.via : [];
+  await run("feel", "web"); fire("web", lit.length ? `${lit.length} words active` : "no known words"); words(lit); await wait(220);
+  await run("web", "memory"); fire("memory", r.memory ? `match, ${Math.round(r.memory.context * 100)}% context` : "nothing it may tell you");
+  await run("memory", "aim"); fire("aim", r.wanted ? `target valence ${r.wanted[0]}` : "drafting off"); mark("aim", r.wanted);
+  await run("aim", "voice"); fire("voice", r.drafts.length ? `${r.drafts.length} drafts` : "no draft held");
+
+  const sorted = [...r.drafts].sort((a, b) => b.progress - a.progress), box = $("drafts"); box.replaceChildren();
+  if (!sorted.length) box.append(el("div", "none", "No draft held together. It needs more words around this subject."));
+  const rows = sorted.map(d => { const row = el("div", "draft" + (d.progress <= 0 ? " bad" : "")); row.append(el("span", null, d.text), el("em", "num", pct(d.progress))); box.append(row); return [row, d]; });
+  for (const d of r.drafts.slice(0, 4)) { await run("voice", "judge", 150); fire("judge", `${pct(d.progress)}`); await run("judge", "voice", 130); }
+  requestAnimationFrame(() => rows.forEach(([row, d]) => row.style.setProperty("--w", Math.min(100, Math.abs(d.progress) * 100) + "%")));
+  if (r.composed) rows.find(([, d]) => d.text === r.composed.text)?.[0].classList.add("win");
+  const best = r.composed && (!r.memory || r.composed.progress >= r.memory.progress) ? r.composed : r.memory;
+  mark("land", best ? best.predicted : null);
+  await run("voice", "out", 300); busy.remove();
+  $("clock").textContent = `trace ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+
+  if (r.memory) {
+    const m = r.memory, from = { told: "you told it this", lived: "it lived this", fact: "read in " + m.origin.name, fiction: "fiction, " + m.origin.name }[m.origin.kind];
+    const b = bubble("memory", "Recalled: " + from, ""); await type(b.lastChild, m.text);
+    meta(b, [...m.via.slice(0, 3).map(w => el("span", "tag", w)), "moves you " + pct(m.progress)]);
+  }
+  if (r.composed) { const b = bubble("own", "Composed", ""); await type(b.lastChild, r.composed.text); meta(b, ["reads valence " + r.composed.reading[0], "moves you " + pct(r.composed.progress)]); }
+  if (!r.memory && !r.composed) bubble("quiet", "No reply", "Nothing it knows would help here yet. It kept what you said.");
+  run("memory", "learn", 500).then(() => fire("learn", `${st.turns} replies measured`));
+  showState(st);
+}
+
+function key() {
+  let k = null;
+  try { k = localStorage.getItem("clanker-key"); } catch {}
+  if (!k) { k = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, "0")).join(""); try { localStorage.setItem("clanker-key", k); } catch {} }
+  return k;
+}
+async function post(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "X-Clanker": "1", "X-Clanker-Key": key(), "Content-Type": "text/plain" }, body });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+$("say").addEventListener("submit", async e => {
+  e.preventDefault();
+  const who = $("who").value.trim() || "you", text = $("text").value.trim();
+  if (!text) return;
+  $("send").disabled = true; $("oops").textContent = ""; $("log").querySelector(".hello")?.remove(); $("text").value = "";
+  try { const out = await post("/hear", who + "\n" + text.replace(/\n/g, " ")); await play(who, text, out.reply, out.state, out.parts); }
+  catch (err) { $("oops").textContent = "That did not go through: " + err.message; $("log").querySelector(".busy")?.remove(); }
+  finally { $("send").disabled = false; if (innerWidth > 699) $("text").focus(); }
+});
+$("shelfbtn").addEventListener("click", () => { const open = $("shelf").classList.toggle("open"); $("shelfbtn").setAttribute("aria-expanded", open); if (open) { tab("chat"); $("title").focus(); } });
+$("shelf").addEventListener("submit", async e => {
+  e.preventDefault();
+  const kind = document.querySelector("input[name=kind]:checked").value;
+  $("readit").disabled = true; $("readnote").textContent = "Reading. A long book takes a minute.";
+  try { const out = await post("/read", $("title").value.replace(/\n/g, " ") + "\n" + kind + "\n" + $("book").value); $("readnote").textContent = `Kept ${out.kept.toLocaleString()} passages as ${kind}.`; showState(out.state); $("book").value = ""; fire("memory", `read ${out.kept.toLocaleString()} passages`); }
+  catch (err) { $("readnote").textContent = "Could not read it: " + err.message; }
+  finally { $("readit").disabled = false; }
+});
+function tab(name) { document.body.dataset.tab = name; document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name)); }
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => tab(b.dataset.tab)));
+buildBrain(); buildChans();
+fetch("/state").then(r => r.json()).then(showState).catch(() => { $("oops").textContent = "The mind is not answering. Is the server still running?"; });
+</script>
+</body>
+</html>
