@@ -36,6 +36,7 @@ FORCE_SCALE = 1.405       # champion v2
 DIRECT_PUSH_CAP = 1.0     # champion v2: max push
 DIRECT_PUSH_TRIGGER = 86.2  # champion v2
 SATURATION = 120.0        # tanh saturation: smooth compression replaces hard clamp
+U_SATURATION = 255.0      # Urgency rests at 0, not 128: it has the whole byte to saturate into
 
 # Mundane dampening: massless context atoms absorb crisis energy
 # D = (G_t + ε) / (G_t + α * |dV|)
@@ -1450,7 +1451,7 @@ def saturate_and_clamp(context: dict) -> dict:
     state_v = CENTER + SATURATION * tanh((state_v - CENTER) / SATURATION)
     state_a = CENTER + SATURATION * tanh((state_a - CENTER) / SATURATION)
     state_d = CENTER + SATURATION * tanh((state_d - CENTER) / SATURATION)
-    state_u = SATURATION * tanh(state_u / SATURATION)
+    state_u = U_SATURATION * tanh(state_u / U_SATURATION)
     state_g = CENTER + SATURATION * tanh((state_g - CENTER) / SATURATION)
     state_w = CENTER + SATURATION * tanh((state_w - CENTER) / SATURATION)
 

@@ -66,6 +66,45 @@ class ForceFlow:
 _ENTITY_ROLES = {"SELF_REF", "OTHER_REF", "RELATION_REF"}
 _NEGATOR_ROLES = {"NEGATOR"}
 
+# A noun phrase can stand where a pronoun stands: "the wretch destroyed the
+# cottage" has an actor and a target even though neither is a pronoun.
+_DETERMINERS = {"the", "a", "an", "this", "that", "these", "those"}
+_PHRASE_FILLERS = {
+    "is", "was", "are", "were", "be", "been", "being", "has", "had", "have",
+    "will", "would", "just", "really", "so", "very", "also", "always",
+    "not", "never",
+}
+_PHRASE_ENDS = {
+    "and", "but", "or", "because", "when", "while", "to", "of", "in", "on",
+    "at", "with", "for", "from", "by", "who", "which", "than", "as",
+}
+
+
+def _noun_head(roles: List[WordRole], lo: int, hi: int, leftward: bool) -> int:
+    """Index of the head noun of a determiner-led phrase in roles[lo:hi].
+
+    leftward=True takes the phrase nearest the end of the span (an actor,
+    just before the force); otherwise the first one (a target, after it).
+    Returns -1 when the span holds no such phrase.
+    """
+    dets = [j for j in range(lo, hi) if roles[j].word in _DETERMINERS]
+    if not dets:
+        return -1
+    start = (dets[-1] if leftward else dets[0]) + 1
+    head = -1
+    for j in range(start, hi):
+        wr = roles[j]
+        if wr.role in _ENTITY_ROLES or wr.word in _PHRASE_ENDS:
+            break
+        if wr.word in _PHRASE_FILLERS or wr.role in _NEGATOR_ROLES:
+            if head != -1:
+                break
+            continue
+        if not wr.word.isalpha():
+            break
+        head = j
+    return head
+
 
 def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
     """Resolve the primary force flow (SVO) from classified word roles.
@@ -121,6 +160,20 @@ def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
             target_idx = j
             target_role = roles[j].role
             break
+
+    # No pronoun before the force: a noun phrase there is the actor, a third
+    # party (person or thing), and a noun phrase after the force is what it
+    # acted on. Without this the sentence falls through to the bare-command
+    # reading below and "the movie was terrible" reads as the speaker
+    # attacking someone.
+    if actor_idx == -1:
+        head = _noun_head(roles, 0, best_force_idx, leftward=True)
+        if head != -1:
+            actor_idx, actor_role = head, "NEUTRAL"
+            if target_idx == -1:
+                head = _noun_head(roles, best_force_idx + 1, len(roles), leftward=False)
+                if head != -1:
+                    target_idx, target_role = head, "NEUTRAL"
 
     # If no explicit target but actor is SELF_REF and force is self-directed
     # (e.g., "i am stupid"), self is both actor and target
