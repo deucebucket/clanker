@@ -12,7 +12,8 @@ pub trait Reader {
 
 /// The Python V8 sentence engine, kept running as a child process.
 ///
-/// This is the reader until the sentence engine itself is ported.
+/// This is the reader until the sentence engine itself is ported. Text
+/// the engine fails on reads as neutral, so one bad remark cannot stop it.
 pub struct EngineProcess {
     child: Child,
     stdin: ChildStdin,
@@ -23,8 +24,11 @@ const SERVE: &str = "\
 import sys
 from engine.pendulum import compute_vadug
 for line in sys.stdin:
-    r, _ = compute_vadug(line.rstrip('\\n'))
-    print(r.v, r.a, r.d, r.u, r.g, r.w, r.i, flush=True)
+    try:
+        r, _ = compute_vadug(line.rstrip('\\n'))
+        print(r.v, r.a, r.d, r.u, r.g, r.w, r.i, flush=True)
+    except Exception:
+        print(128, 128, 128, 0, 128, 128, 128, flush=True)
 ";
 
 impl EngineProcess {

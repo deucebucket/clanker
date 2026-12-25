@@ -9,7 +9,7 @@
 //! either the old file or the new one.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -54,7 +54,16 @@ pub(crate) fn save(path: &Path, saved: &Saved, durable: bool) -> io::Result<()> 
     buf.extend_from_slice(&hash.to_le_bytes());
 
     let tmp = path.with_extension("mind.tmp");
-    let mut file = File::create(&tmp)?;
+    // It names the people the mind knows, so only its owner may read it.
+    let _ = fs::remove_file(&tmp);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
     file.write_all(&buf)?;
     if durable {
         file.sync_all()?;

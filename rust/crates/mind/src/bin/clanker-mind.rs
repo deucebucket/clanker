@@ -105,9 +105,12 @@ fn bad(message: &str) -> io::Error {
 
 fn serve(stream: TcpStream, mind: &mut Mind<EngineProcess>, exposure: &Exposure) -> io::Result<()> {
     stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
+    // The request line and headers together may not exceed this.
+    let mut head = io::Read::take(&mut reader, 16 * 1024);
     let mut line = String::new();
-    reader.read_line(&mut line)?;
+    head.read_line(&mut line)?;
     let mut parts = line.split_whitespace();
     let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let (method, path) = (method.to_owned(), path.to_owned());
@@ -116,8 +119,16 @@ fn serve(stream: TcpStream, mind: &mut Mind<EngineProcess>, exposure: &Exposure)
     let mut key = String::new();
     loop {
         let mut header = String::new();
-        if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
+        if head.read_line(&mut header)? == 0 || header.trim().is_empty() {
             break;
+        }
+        if head.limit() == 0 {
+            return respond(
+                stream,
+                "431 Request Header Fields Too Large",
+                "text/plain",
+                "request head too large",
+            );
         }
         if let Some((name, value)) = header.split_once(':') {
             match name.to_ascii_lowercase().as_str() {
