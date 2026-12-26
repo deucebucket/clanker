@@ -36,8 +36,11 @@ GENERATION_FILES = frozenset({
     "heldout_v1.jsonl", "development_v1.jsonl", "manifest_v1.json", "ROOT.sha256",
 })
 REPO_ROOT = ROOT.parent.parent
-BASELINE_CODE_COMMIT = "c8c0bf4ccd5e73b1bd6bbe99762c87c4a549665e"
+BASELINE_CODE_COMMIT = "5e0c7c4ab60966e39bcf10fd4c4c57aad3625cd1"
 PRODUCTION_PATHS = ("clanker_lm", "engine", "clanker_engine.py")
+PRODUCTION_BINDING_FIELDS = (
+    "baseline_code_commit", "production_code_sha256", "production_code_files",
+)
 SPLIT_POLICIES = {
     "heldout": {
         "allowed_uses": ["evaluation"],
@@ -710,8 +713,56 @@ def _promotion_invariants(manifest: Mapping[str, Any]) -> Dict[str, Any]:
         "compiler_sha256", "evaluator_sha256", "schema_sha256", "corpus_root_sha256",
     }
     return {
-        key: value for key, value in manifest.items() if key not in mutable_tooling_fields
+        key: value
+        for key, value in manifest.items()
+        if key not in mutable_tooling_fields and key not in PRODUCTION_BINDING_FIELDS
     }
+
+
+def _assert_production_binding_advances(
+    baseline: Mapping[str, Any],
+    current: Mapping[str, Any],
+    *,
+    repo_root: Path,
+) -> None:
+    """Let the measured engine move, but only forward to committed bytes.
+
+    What is frozen is the conversations, their labels and their splits. The
+    code they measure may be rebound to a descendant of the commit measured
+    before, and only if the manifest lists exactly the files of that commit.
+    """
+
+    if all(current.get(key) == baseline.get(key) for key in PRODUCTION_BINDING_FIELDS):
+        return
+    before, after = (
+        str(manifest.get("baseline_code_commit")) for manifest in (baseline, current)
+    )
+    if not all(re.fullmatch(r"[0-9a-f]{40}", commit) for commit in (before, after)):
+        raise CorpusIntegrityError("production binding does not name a commit")
+    if before == after:
+        raise CorpusIntegrityError("production binding changed without a new commit")
+    try:
+        ancestry = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", before, after],
+            cwd=repo_root,
+            capture_output=True,
+        )
+        merged = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", after, "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+        )
+    except OSError as exc:
+        raise CorpusIntegrityError("cannot inspect production binding ancestry") from exc
+    if ancestry.returncode != 0 or merged.returncode != 0:
+        raise CorpusIntegrityError("production binding must advance along committed history")
+    files = _baseline_production_tree_payload(after, repo_root=repo_root)
+    if (
+        current.get("production_code_files") != files
+        or current.get("production_code_sha256")
+        != _sha256_bytes(_canonical_json(files).encode("utf-8"))
+    ):
+        raise CorpusIntegrityError("production binding does not match its commit")
 
 
 def verify_generation_history(
@@ -947,8 +998,11 @@ def verify_additive_generations(
             != _promotion_invariants(baseline_manifest)
         ):
             raise CorpusIntegrityError(
-                "corpus CURRENT promotion changed frozen split, source, policy, or production bytes"
+                "corpus CURRENT promotion changed frozen split, source, or policy"
             )
+        _assert_production_binding_advances(
+            baseline_manifest, current_manifest, repo_root=repo_root
+        )
     for generation, entries in baseline.items():
         directory = generations / generation
         if directory.is_symlink() or not directory.is_dir():
