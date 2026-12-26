@@ -109,8 +109,15 @@ _BETRAYAL_COMPOUNDS = {
     "sided": {"against"},
     "ganged": {"up"},
 }
-_INTERROGATION_WORDS = frozenset({
-    "why", "how", "where",
+# "how can you say that" accuses; with these it only asks.
+_HOW_CAN_YOU = (["tell"], ["help"], ["get"], ["make"], ["find"])
+# "funny how everyone knew but me": wonder that is not wonder.
+_WRY_WORDS = frozenset({"funny", "neat", "nice", "cute", "interesting", "convenient", "strange", "weird"})
+_ASKING_VERBS = frozenset({
+    "do", "does", "did", "are", "is", "was", "were", "am", "have", "has", "had",
+    "can", "could", "would", "will", "should", "must", "gotta",
+    "dont", "doesnt", "didnt", "arent", "isnt", "wasnt", "werent", "havent",
+    "hasnt", "hadnt", "cant", "couldnt", "wouldnt", "wont", "shouldnt",
 })
 _CONDITIONAL_WORDS = frozenset({
     "without", "if", "unless", "except", "when",
@@ -1617,52 +1624,59 @@ class StructureDetector:
         )
 
     def _calling_out(self, roles: List[WordRole]) -> Optional[StructureMatch]:
-        """'why' or 'how' + OTHER_REF = calling out behavior.
+        """Asking someone to answer for what they do.
 
         "why do you do that" -- complaint disguised as question.
         "how could you say that" -- accusation disguised as question.
+        "I don't get why you did it" -- the same, told instead of asked.
+        "funny how you always forget" -- the same, as if in wonder.
 
-        The question form is the mask. Nobody asks "why do you do that"
-        when they are happy about it. Slightly negative V, elevated A.
-
-        Does NOT fire for genuine questions about non-person subjects:
-        "why do birds fly" -- OTHER_REF is for people, not birds.
+        Asking after someone is not calling them out: "how are you", "where
+        are you", "how long do you have". Nor is a why or how inside a
+        statement: "I know how much you care", "that's why you came".
         """
-        interrog_indices = [
-            r.position for r in roles if r.word in _INTERROGATION_WORDS
-        ]
-        if not interrog_indices:
+        words = [r.word.replace("'", "").replace("\u2019", "") for r in roles]
+        has_always = any(w in ("always", "never", "every", "constantly")
+                         for w in words)
+
+        def other_from(start: int, reach: int) -> int:
+            for i in range(start, min(start + reach, len(roles))):
+                if words[i] == "we":
+                    return -1
+                if roles[i].role == "OTHER_REF":
+                    return i
+            return -1
+
+        found = None
+        for i, word in enumerate(words):
+            after = words[i + 1] if i + 1 < len(words) else ""
+            if word in ("why", "whyd", "whyre") and (
+                    word != "why" or after in _ASKING_VERBS):
+                other = other_from(i + 1, 4)
+            elif word == "why":
+                grudged = any(r.role == "NEGATOR" for r in roles[max(0, i - 3):i])
+                blunt = i == 0 or words[i + 2:i + 3] in (["always"], ["never"])
+                other = other_from(i + 1, 1) if grudged or blunt else -1
+            elif word == "how" and (
+                    after in ("could", "dare", "come")
+                    or (after == "can" and words[i + 3:i + 4] not in _HOW_CAN_YOU)
+                    or (has_always and after in _ASKING_VERBS)):
+                other = other_from(i + 2, 2)
+            elif word == "how" and i > 0 and words[i - 1] in _WRY_WORDS:
+                other = other_from(i + 1, 3)
+            else:
+                continue
+            if other >= 0:
+                found = (i, other)
+                break
+        if found is None:
             return None
 
-        other_indices = [r.position for r in roles if r.role == "OTHER_REF"]
-        if not other_indices:
-            return None
-
-        # Check proximity -- "why" near "you"
-        best_dist = 999
-        best_i, best_o = -1, -1
-        for ii in interrog_indices:
-            for oi in other_indices:
-                d = abs(ii - oi)
-                if d < best_dist:
-                    best_dist = d
-                    best_i, best_o = ii, oi
-
-        if best_dist > 5:
-            return None
-
-        # Boost if "always" or "never" present (pattern emphasis)
-        has_always = any(r.word in ("always", "never", "every", "constantly")
-                        for r in roles)
-        confidence = 0.55
-        if has_always:
-            confidence += 0.2
-
-        indices = sorted({best_i, best_o})
+        confidence = 0.75 if has_always else 0.55
         return StructureMatch(
             pattern="CALLING_OUT",
-            confidence=min(confidence, 0.85),
-            matched_indices=indices,
+            confidence=confidence,
+            matched_indices=list(found),
             description="Complaint disguised as question -- calling out behavior",
             v_weight=-18.0,
             d_weight=8.0,    # questioner is asserting position
