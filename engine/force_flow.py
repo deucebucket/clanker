@@ -347,6 +347,19 @@ def compute_intent(flow: Optional[ForceFlow], roles=None) -> int:
             if futility_hit:
                 break
 
+        # "it is what it is": a thing said to be only itself. Nothing is
+        # claimed because nothing can be changed. Of oneself ("i am what i
+        # am") it is a stand, not a surrender.
+        _IS = {"is", "was", "are", "were"}
+        for start in range(len(words) - 3):
+            thing, rest = words[start], words[start + 1:start + 5]
+            if thing.endswith("'s") or thing == "its":
+                thing, rest = thing[:2] if thing == "its" else thing[:-2], ["is"] + words[start + 1:start + 4]
+            if (thing not in ("i", "we") and len(rest) == 4 and rest[0] in _IS
+                    and rest[1:] == ["what", thing, rest[0]]):
+                futility_hit = True
+                break
+
         if futility_hit:
             intent = min(intent, 64)  # powerlessness — sink toward deflect
         elif 90 <= intent <= 160:
