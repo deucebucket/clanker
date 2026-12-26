@@ -76,7 +76,7 @@ def test_manifest_has_frozen_whole_conversation_corpus():
     manifest = load_manifest()
     heldout = manifest["splits"]["heldout"]
     development = manifest["splits"]["development"]
-    assert manifest["baseline_code_commit"] == "c8c0bf4ccd5e73b1bd6bbe99762c87c4a549665e"
+    assert manifest["baseline_code_commit"] == "5e0c7c4ab60966e39bcf10fd4c4c57aad3625cd1"
     assert heldout["turn_count"] >= 500
     assert development["turn_count"] >= 60
     assert heldout["domain_turns"] == {
@@ -361,6 +361,106 @@ def test_additive_guard_allows_tooling_only_pointer_promotion(tmp_path):
     (new_dir / "manifest_v1.json").write_text(json.dumps(promoted))
     with pytest.raises(CorpusIntegrityError, match="history generation bytes|changed frozen"):
         verify_additive_generations("HEAD", repo_root=repo, data_dir=data)
+
+
+@pytest.fixture
+def rebinding(tmp_path):
+    """A repository whose engine moved after its first generation was bound."""
+
+    repo = tmp_path / "repo"
+    data = repo / "evaluation/conversations/data"
+    engine = repo / "engine"
+    engine.mkdir(parents=True)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+    def commit(message):
+        git("add", ".")
+        git("commit", "-qm", message)
+        return git("rev-parse", "HEAD")
+
+    def bind(commit_id):
+        files = conversation_corpus._baseline_production_tree_payload(commit_id, repo_root=repo)
+        return {
+            "baseline_code_commit": commit_id,
+            "production_code_files": files,
+            "production_code_sha256": conversation_corpus._sha256_bytes(
+                conversation_corpus._canonical_json(files).encode("utf-8")
+            ),
+        }
+
+    def select(name, manifest):
+        directory = data / "generations" / (name * 64)
+        directory.mkdir(parents=True, exist_ok=True)
+        for split in ("heldout_v1.jsonl", "development_v1.jsonl"):
+            (directory / split).write_text("{}\n")
+        (directory / "manifest_v1.json").write_text(json.dumps(manifest))
+        (directory / "ROOT.sha256").write_text(name * 64 + "\n")
+        (data / "CURRENT").write_text(name * 64 + "\n")
+        _write_history_ledger(data)
+
+    git("init", "-q")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Test")
+    (engine / "force.py").write_text("FORCE = 1\n")
+    first = commit("engine")
+    manifest = {
+        "corpus_version": "conversation-v1",
+        "splits": {"heldout": {"sha256": "1" * 64}},
+        "immutability_policy": "frozen",
+        **bind(first),
+    }
+    select("a", manifest)
+    commit("first generation")
+    (engine / "force.py").write_text("FORCE = 2\n")
+    second = commit("engine moves")
+
+    def verify(**changes):
+        select("b", {**manifest, **bind(second), **changes})
+        return verify_additive_generations("HEAD", repo_root=repo, data_dir=data)
+
+    return SimpleNamespace(
+        verify=verify, bind=bind, git=git, commit=commit, first=first, engine=engine
+    )
+
+
+def test_additive_guard_lets_the_measured_engine_move_forward(rebinding):
+    assert rebinding.verify()["verified_generations"] == 1
+
+
+def test_additive_guard_keeps_conversations_frozen_when_the_engine_moves(rebinding):
+    with pytest.raises(CorpusIntegrityError, match="changed frozen split"):
+        rebinding.verify(splits={"heldout": {"sha256": "f" * 64}})
+    with pytest.raises(CorpusIntegrityError, match="changed frozen split"):
+        rebinding.verify(immutability_policy="open")
+
+
+def test_additive_guard_rejects_an_engine_binding_that_is_not_its_commit(rebinding):
+    with pytest.raises(CorpusIntegrityError, match="does not match its commit"):
+        rebinding.verify(production_code_sha256="0" * 64)
+    with pytest.raises(CorpusIntegrityError, match="does not match its commit"):
+        rebinding.verify(production_code_files=[])
+    with pytest.raises(CorpusIntegrityError, match="without a new commit"):
+        rebinding.verify(baseline_code_commit=rebinding.first)
+    with pytest.raises(CorpusIntegrityError, match="does not name a commit"):
+        rebinding.verify(baseline_code_commit="main")
+
+
+def test_additive_guard_rejects_an_engine_from_another_history(rebinding):
+    branch = rebinding.git("rev-parse", "--abbrev-ref", "HEAD")
+    rebinding.git("checkout", "-q", "--orphan", "elsewhere")
+    unrelated = rebinding.commit("same files, no shared history")
+    rebinding.git("checkout", "-q", branch)
+    with pytest.raises(CorpusIntegrityError, match="along committed history"):
+        rebinding.verify(**rebinding.bind(unrelated))
+
+    rebinding.git("checkout", "-q", "-b", "unmerged")
+    (rebinding.engine / "force.py").write_text("FORCE = 3\n")
+    ahead = rebinding.commit("engine nobody merged")
+    rebinding.git("checkout", "-q", branch)
+    with pytest.raises(CorpusIntegrityError, match="along committed history"):
+        rebinding.verify(**rebinding.bind(ahead))
 
 
 def test_all_conversations_are_content_addressed_and_whole():
@@ -2256,7 +2356,7 @@ def test_baseline_is_aggregate_only_and_exact_post_113():
     if not report_path.with_suffix(".current").exists():
         pytest.skip("baseline is published only after the immutable core is accepted")
     report, failures, generation_dir = load_published_artifacts(report_path)
-    assert report["production_code_commit"] == "c8c0bf4ccd5e73b1bd6bbe99762c87c4a549665e"
+    assert report["production_code_commit"] == "5e0c7c4ab60966e39bcf10fd4c4c57aad3625cd1"
     assert set(report["modes"]) == {"sentence_only", "stateful", "transition_corrected"}
     assert report["development_correction_bundle"]["lookup_store_unchanged"] is True
     subprocess.run(

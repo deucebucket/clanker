@@ -15,7 +15,7 @@ from math import tanh, exp, log
 from typing import List, Optional, Tuple
 
 from .shared import VADUG, PersonalityVector
-from .word_classifier import WordRole, classify_sentence, _clean
+from .word_classifier import WordRole, classify_sentence, _clean, TIME_WORDS
 from .proximity import proximity_coefficient
 from .vocabulary import VOCABULARY
 from .structures import StructureDetector, StructureMatch
@@ -36,6 +36,7 @@ FORCE_SCALE = 1.405       # champion v2
 DIRECT_PUSH_CAP = 1.0     # champion v2: max push
 DIRECT_PUSH_TRIGGER = 86.2  # champion v2
 SATURATION = 120.0        # tanh saturation: smooth compression replaces hard clamp
+U_SATURATION = 255.0      # Urgency rests at 0, not 128: it has the whole byte to saturate into
 
 # Mundane dampening: massless context atoms absorb crisis energy
 # D = (G_t + ε) / (G_t + α * |dV|)
@@ -79,7 +80,10 @@ _UNIVERSAL_ADDRESS = {
     "folks", "y'all", "yall", "ladies", "gentlemen",
 }
 
-_SECOND_PERSON = {"you", "your", "yours", "yourself", "yourselves"}
+_SECOND_PERSON = {
+    "you", "your", "yours", "yourself", "yourselves",
+    "youre", "youve", "youd", "youll", "you're", "you've", "you'd", "you'll",
+}
 
 _ABSENCE_MARKERS = {"without", "havent", "haven't", "hasnt", "hasn't"}
 _ABSENCE_FOLLOWERS = {"had", "been", "felt", "seen", "gotten", "experienced"}
@@ -189,7 +193,8 @@ def tokenize(context: dict) -> dict:
     Reads: context["text"]
     Writes: context["words"]
     """
-    text = context["text"]
+    # Phones type a curly apostrophe; "I\u2019m" is "I'm".
+    text = context["text"].replace("\u2019", "'")
     words = text.split()
     if not words:
         context["words"] = []
@@ -425,11 +430,12 @@ def classify(context: dict) -> dict:
             perspective = "bystander"
 
     # Perspective remapping
+    # Only "you" is the one spoken to. A third person stays someone else.
     if perspective == "listener":
         for wr in roles:
             if wr.role == "SELF_REF":
                 wr.role = "OTHER_REF"
-            elif wr.role == "OTHER_REF":
+            elif wr.role == "OTHER_REF" and _clean(wr.word) in _SECOND_PERSON:
                 wr.role = "SELF_REF"
     elif perspective == "bystander":
         if has_universal:
@@ -618,7 +624,7 @@ def interpret_context(context: dict) -> dict:
     _THIRD_PERSON = {"he", "she", "they", "it", "his", "her", "its", "their",
                      "him", "them"}
     _FIRST_PERSON = {"i", "im", "ive", "my", "me", "we", "us", "our"}
-    _SECOND_PERSON = {"you", "your", "youre"}
+    _SECOND_PERSON = {"you", "your", "youre", "you're"}
     _LITERARY_VERBS = {"seized", "seizing", "walked", "strode", "gazed",
                        "muttered", "exclaimed", "remarked", "observed",
                        "whispered", "cried", "replied", "declared"}
@@ -813,7 +819,7 @@ def compute_coefficients(context: dict) -> dict:
     detector = StructureDetector()
     structures = detector.detect_all(roles)
 
-    force_flow = resolve_force_flow(roles)
+    force_flow = resolve_force_flow(roles, heard=context.get("perspective") == "listener")
     flow_mods = compute_flow_modifiers(force_flow)
 
     context["structures"] = structures
@@ -1450,7 +1456,7 @@ def saturate_and_clamp(context: dict) -> dict:
     state_v = CENTER + SATURATION * tanh((state_v - CENTER) / SATURATION)
     state_a = CENTER + SATURATION * tanh((state_a - CENTER) / SATURATION)
     state_d = CENTER + SATURATION * tanh((state_d - CENTER) / SATURATION)
-    state_u = SATURATION * tanh(state_u / SATURATION)
+    state_u = U_SATURATION * tanh(state_u / U_SATURATION)
     state_g = CENTER + SATURATION * tanh((state_g - CENTER) / SATURATION)
     state_w = CENTER + SATURATION * tanh((state_w - CENTER) / SATURATION)
 
@@ -1464,6 +1470,10 @@ def saturate_and_clamp(context: dict) -> dict:
         w=int(round(max(0, min(255, state_w)))),
         i=state_i,
     )
+
+    for entry in context.get("trace_entries", []):
+        if entry["role"] == "NEUTRAL" and _clean(entry["word"] or "") in TIME_WORDS:
+            entry["role"] = "TEMPORAL"
 
     trace_dict = {
         "trace": context.get("trace_entries", []),

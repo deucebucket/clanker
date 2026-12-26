@@ -164,3 +164,27 @@ class TestEdgeCases:
         roles = classify_sentence(["I'm", "fine!"])
         assert roles[0].role == "SELF_REF"
         assert roles[1].role == "PEACE"
+
+
+def test_time_words_are_reported_as_time_without_moving_the_score(monkeypatch):
+    from engine import pendulum
+    from engine.word_classifier import TIME_WORDS
+
+    frames = [
+        "I had a rough {} at work",
+        "first {} without my dad",
+        "she passed on that {}",
+        "it took a whole {} and I loved it",
+        "my {} was fine",
+    ]
+    sentences = [(f.format(w), w) for f in frames for w in sorted(TIME_WORDS)]
+    told = [pendulum.compute_vadug(s) for s, _ in sentences]
+    for (sentence, word), (_, meta) in zip(sentences, told):
+        roles = {t["word"]: t["role"] for t in meta["trace"]}
+        # A few carry a force of their own in some frames and keep that role.
+        assert roles[word] != "NEUTRAL", sentence
+    plain = pendulum.compute_vadug("I had a rough day at work")[1]["trace"]
+    assert {t["word"]: t["role"] for t in plain}["day"] == "TEMPORAL"
+    monkeypatch.setattr(pendulum, "TIME_WORDS", frozenset())
+    for (sentence, _), (score, _) in zip(sentences, told):
+        assert pendulum.compute_vadug(sentence)[0] == score, sentence

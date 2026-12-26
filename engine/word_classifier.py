@@ -44,6 +44,10 @@ ROLE_WORDS = {
         "he", "him", "his", "hes", "she", "her", "hers", "shes",
         "it", "its",
         "we", "us", "our", "were", "weve",
+        "you're", "you've", "you'd", "you'll", "yourselves",
+        "they're", "they've", "they'd", "they'll",
+        "he's", "he'd", "he'll", "she's", "she'd", "she'll",
+        "we've",
         "someone", "somebody", "everyone", "everybody", "anyone", "anybody",
     }),
     "RELATION_REF": frozenset({
@@ -294,6 +298,17 @@ def classify_sentence(words: List[str]) -> List[WordRole]:
 
 # -- Pull verb family (chase/pursue/flee variants) --
 # These are gravitational verbs - the target has mass, the actor orbits
+# Words for time that carry no force of their own. They are reported as TEMPORAL
+# but scored as NEUTRAL: scored as TEMPORAL, "first father's day without a dad"
+# sets off the milestone structures and reads as good news.
+TIME_WORDS = frozenset({
+    "yesterday", "afternoon", "midnight", "noon", "weekend", "weekends",
+    "seconds", "minute", "minutes", "hour", "hours", "day", "days",
+    "week", "weeks", "month", "months", "year", "years", "decade", "decades",
+    "mornings", "evenings", "nights", "monday", "tuesday", "wednesday",
+    "thursday", "friday", "saturday", "sunday",
+})
+
 PULL_TOWARD = frozenset({
     'chase', 'chased', 'chasing',
     'pursue', 'pursued', 'pursuing',

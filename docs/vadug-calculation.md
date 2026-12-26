@@ -192,8 +192,11 @@ Self-worth modulates valence asymmetrically: low W amplifies negative V
 
 ### Saturation
 
-All dimensions pass through `128 + 120 * tanh((x - 128)/120)`, then clamp
+V, A, D, G and W pass through `128 + 120 * tanh((x - 128)/120)`, then clamp
 to 0-255. Extreme readings compress smoothly instead of hitting a wall.
+Urgency rests at 0 rather than 128, so it saturates over the whole byte:
+`255 * tanh(u/255)`. (Until 2026-12-25 it used the 120 scale and could never
+read above 120.)
 
 ## W -- Attribution-Routed Self-Worth
 

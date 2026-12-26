@@ -4,6 +4,8 @@ This directory is the executable contract for GitHub issue
 [#41](https://github.com/deucebucket/clanker/issues/41). Corpus version
 `conversation-v1` is compiled as one canonical JSON object per complete
 conversation. It measures the exact production code at
+`5e0c7c4ab60966e39bcf10fd4c4c57aad3625cd1`, `main` with the
+engine changes of PR #191. Generations before it measured
 `c8c0bf4ccd5e73b1bd6bbe99762c87c4a549665e`, the final reviewed live-promotion
 main for the post-#106 web lineage through PR #115.
 
@@ -49,7 +51,13 @@ content address, and returns only source/conversation/lineage IDs, hashes,
 counts, and split-policy flags. It exposes no turns, annotations, participants,
 or text. This is the complete lineage/policy handoff for #110.
 A correction requires `conversation-v2`; changing v1 in
-place is forbidden. The release tag for the merge commit is the external,
+place is forbidden. The conversations, labels, splits, sources, and policy
+are what is frozen. The production code they measure may be rebound in a new
+generation, by setting `BASELINE_CODE_COMMIT` and running `compile`.
+`verify-additive` accepts that only when the new commit descends from the one
+measured before, is in the candidate's history, and contains exactly the files
+the manifest lists. Scores from before and after a rebinding are of different
+code, and are compared as such. The release tag for the merge commit is the external,
 immutable anchor; a digest stored beside its payload is not sufficient alone.
 
 The loader requires an explicit purpose. Held-out permits only `evaluation` and

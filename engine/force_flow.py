@@ -66,8 +66,47 @@ class ForceFlow:
 _ENTITY_ROLES = {"SELF_REF", "OTHER_REF", "RELATION_REF"}
 _NEGATOR_ROLES = {"NEGATOR"}
 
+# A noun phrase can stand where a pronoun stands: "the wretch destroyed the
+# cottage" has an actor and a target even though neither is a pronoun.
+_DETERMINERS = {"the", "a", "an", "this", "that", "these", "those"}
+_PHRASE_FILLERS = {
+    "is", "was", "are", "were", "be", "been", "being", "has", "had", "have",
+    "will", "would", "just", "really", "so", "very", "also", "always",
+    "not", "never",
+}
+_PHRASE_ENDS = {
+    "and", "but", "or", "because", "when", "while", "to", "of", "in", "on",
+    "at", "with", "for", "from", "by", "who", "which", "than", "as",
+}
 
-def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
+
+def _noun_head(roles: List[WordRole], lo: int, hi: int, leftward: bool) -> int:
+    """Index of the head noun of a determiner-led phrase in roles[lo:hi].
+
+    leftward=True takes the phrase nearest the end of the span (an actor,
+    just before the force); otherwise the first one (a target, after it).
+    Returns -1 when the span holds no such phrase.
+    """
+    dets = [j for j in range(lo, hi) if roles[j].word in _DETERMINERS]
+    if not dets:
+        return -1
+    start = (dets[-1] if leftward else dets[0]) + 1
+    head = -1
+    for j in range(start, hi):
+        wr = roles[j]
+        if wr.role in _ENTITY_ROLES or wr.word in _PHRASE_ENDS:
+            break
+        if wr.word in _PHRASE_FILLERS or wr.role in _NEGATOR_ROLES:
+            if head != -1:
+                break
+            continue
+        if not wr.word.isalpha():
+            break
+        head = j
+    return head
+
+
+def resolve_force_flow(roles: List[WordRole], heard: bool = False) -> Optional[ForceFlow]:
     """Resolve the primary force flow (SVO) from classified word roles.
 
     Scanning strategy:
@@ -75,6 +114,8 @@ def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
       2. Look LEFT for the nearest entity → actor (subject)
       3. Look RIGHT for the nearest entity → target (object)
       4. Check for negators between actor and force
+
+    `heard` is for the one spoken to: a bare command is aimed at them.
 
     Returns ForceFlow or None if no clear SVO found.
     """
@@ -122,6 +163,20 @@ def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
             target_role = roles[j].role
             break
 
+    # No pronoun before the force: a noun phrase there is the actor, a third
+    # party (person or thing), and a noun phrase after the force is what it
+    # acted on. Without this the sentence falls through to the bare-command
+    # reading below and "the movie was terrible" reads as the speaker
+    # attacking someone.
+    if actor_idx == -1:
+        head = _noun_head(roles, 0, best_force_idx, leftward=True)
+        if head != -1:
+            actor_idx, actor_role = head, "NEUTRAL"
+            if target_idx == -1:
+                head = _noun_head(roles, best_force_idx + 1, len(roles), leftward=False)
+                if head != -1:
+                    target_idx, target_role = head, "NEUTRAL"
+
     # If no explicit target but actor is SELF_REF and force is self-directed
     # (e.g., "i am stupid"), self is both actor and target
     if target_idx == -1 and actor_role == "SELF_REF":
@@ -144,22 +199,20 @@ def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
     # ALSO: command tokens (getout, shutup, fuckoff) with possessive SELF_REF
     # ("get out of MY way", "shut MY door") = SELF is authority, not target.
     # The possessive "my" after a command = ownership, not victimhood.
+    commander, commanded = ("OTHER_REF", "SELF_REF") if heard else ("SELF_REF", "OTHER_REF")
     _COMMAND_TOKENS = {"shutup", "getout", "fuckoff", "backoff", "pissoff"}
     force_word_text = roles[best_force_idx].word if best_force_idx >= 0 else ""
     is_command_token = force_word_text in _COMMAND_TOKENS
 
     if is_command_token:
         # Command token always = SELF commands OTHER, regardless of possessives
-        actor_role = "SELF_REF"
-        target_role = "OTHER_REF"
+        actor_role, target_role = commander, commanded
     elif (actor_idx == -1 and target_idx == -1
             and best_force_strength >= 25 and len(roles) <= 6):
-        actor_role = "SELF_REF"
-        target_role = "OTHER_REF"
+        actor_role, target_role = commander, commanded
     elif (actor_role == "" and target_role == ""
             and best_force_strength >= 30):
-        actor_role = "SELF_REF"
-        target_role = "OTHER_REF"
+        actor_role, target_role = commander, commanded
 
     # If no actor or target resolved (even implied), give up
     if actor_role == "" and target_role == "":
@@ -292,6 +345,19 @@ def compute_intent(flow: Optional[ForceFlow], roles=None) -> int:
                     futility_hit = True
                     break
             if futility_hit:
+                break
+
+        # "it is what it is": a thing said to be only itself. Nothing is
+        # claimed because nothing can be changed. Of oneself ("i am what i
+        # am") it is a stand, not a surrender.
+        _IS = {"is", "was", "are", "were"}
+        for start in range(len(words) - 3):
+            thing, rest = words[start], words[start + 1:start + 5]
+            if thing.endswith("'s") or thing == "its":
+                thing, rest = thing[:2] if thing == "its" else thing[:-2], ["is"] + words[start + 1:start + 4]
+            if (thing not in ("i", "we") and len(rest) == 4 and rest[0] in _IS
+                    and rest[1:] == ["what", thing, rest[0]]):
+                futility_hit = True
                 break
 
         if futility_hit:

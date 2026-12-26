@@ -1853,7 +1853,7 @@ class StructureDetector:
         (neutral words that become weapons when pointed).
         """
         # Only fires on SECOND PERSON directed at listener: you/youre/your
-        _SECOND_PERSON = {"you", "youre", "your", "yours", "yourself"}
+        _SECOND_PERSON = {"you", "youre", "you're", "your", "yours", "yourself"}
         for i, r in enumerate(roles):
             if r.role != "OTHER_REF" or r.word not in _SECOND_PERSON:
                 continue
@@ -2424,7 +2424,10 @@ class StructureDetector:
         _RESIGN_OPENERS = frozenset({"whatever", "do", "go", "sure", "fine", "if"})
         _YIELD_PHRASES = frozenset({"want", "think", "say", "like", "wish",
                                     "prefer", "feel", "believe", "need"})
-        has_opener = n > 0 and words_lower[0] in _RESIGN_OPENERS
+        # "do you want" asks; "do what you want" gives in
+        asks = (n > 1 and words_lower[0] in ("do", "am", "are", "is")
+                and roles[1].role in ("SELF_REF", "OTHER_REF", "RELATION_REF"))
+        has_opener = n > 0 and words_lower[0] in _RESIGN_OPENERS and not asks
         has_other = any(r.role == "OTHER_REF" for r in roles)
         has_yield_verb = any(w in _YIELD_PHRASES for w in words_lower)
 
@@ -2570,7 +2573,7 @@ class StructureDetector:
 
         # Pattern 5: "im fine" -- ultra-short self-report of okayness
         # SELF_REF + PEACE role in <= 3 word sentence = suspicious brevity
-        if n <= 3:
+        if n <= 3 and not asks:
             has_self = any(r.role == "SELF_REF" for r in roles)
             has_peace = any(r.role == "PEACE" for r in roles)
             if has_self and has_peace:
@@ -4307,6 +4310,7 @@ class StructureDetector:
         n = len(words)
         _SECOND_PERSON = frozenset({
             "you", "your", "youre", "youve", "youd", "youll", "u",
+            "you're", "you've", "you'd", "you'll",
         })
 
         # Locate grievance-capable temporal markers
@@ -4498,7 +4502,7 @@ class StructureDetector:
         """
         words = self._clean_words(roles)
         n = len(words)
-        _SECOND_PERSON = frozenset({"you", "your", "youre", "youve"})
+        _SECOND_PERSON = frozenset({"you", "your", "youre", "youve", "you're", "you've"})
         _CERTAINTY = frozenset({"clearly", "obviously", "evidently"})
         _EXPERT_NOUNS = frozenset({
             "expert", "genius", "boss", "authority", "smartest", "professional",
@@ -4541,7 +4545,7 @@ class StructureDetector:
                 granted = False
                 grant_end = i
                 for k in range(len(seg) - 1):
-                    if seg[k] in ("youre", "you") and seg[k + 1] in ("right", "win", "correct"):
+                    if seg[k] in ("youre", "you're", "you") and seg[k + 1] in ("right", "win", "correct"):
                         granted = True
                         grant_end = i + 1 + k + 1
                 if granted:
@@ -4797,7 +4801,7 @@ class StructureDetector:
         # ── Branch B: present-state self-satisfaction audit ──
         # "hope youre happy now" / "happy with yourself" /
         # "proud of yourself" / sentence-final "satisfied".
-        _SECOND_PERSON = frozenset({"you", "your", "youre", "youve", "u"})
+        _SECOND_PERSON = frozenset({"you", "your", "youre", "youve", "you're", "you've", "u"})
         has_you = any(w in _SECOND_PERSON for w in after[:3])
         if not has_you:
             return None
