@@ -69,6 +69,15 @@ struct Exposure {
     public: Option<Vec<String>>,
 }
 
+/// Who an address stands for. One household is commonly given a whole /64 of
+/// IPv6 addresses, so those count as one.
+fn household(who: IpAddr) -> IpAddr {
+    match who.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6((v6.to_bits() >> 64 << 64).into()),
+        v4 => v4,
+    }
+}
+
 /// How fast each address has been sending remarks.
 #[derive(Default)]
 struct Pace(HashMap<IpAddr, (f64, Instant)>);
@@ -76,6 +85,7 @@ struct Pace(HashMap<IpAddr, (f64, Instant)>);
 impl Pace {
     /// Whether this address may send another remark now; if so it is counted.
     fn allow(&mut self, who: IpAddr, now: Instant) -> bool {
+        let who = household(who);
         let left = |&(left, at): &(f64, Instant)| {
             (left + now.saturating_duration_since(at).as_secs_f64() / EARN_BACK).min(BURST)
         };
@@ -672,6 +682,24 @@ fn state(mind: &Mind<EngineProcess>, public: bool, caller: Option<&str>) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_household_shares_one_allowance() {
+        let now = Instant::now();
+        for house in 0..300u128 {
+            let mut pace = Pace::default();
+            let net = (0x2001_0DB8_u128 << 96) | (house << 64);
+            let sent = (0..1_000u128)
+                .filter(|&n| pace.allow(IpAddr::V6((net | (n * 7_919)).into()), now))
+                .count();
+            assert_eq!(sent, BURST as usize);
+            let next_door = net + (1 << 64);
+            assert!(pace.allow(IpAddr::V6(next_door.into()), now));
+            for last in 0..=255u8 {
+                assert!(pace.allow(IpAddr::from([192, 0, 2, last]), now));
+            }
+        }
+    }
 
     #[test]
     fn each_address_is_held_to_its_own_pace() {
