@@ -11,6 +11,7 @@ bypassed, or swapped.
 """
 
 import re
+from dataclasses import replace
 from math import tanh, exp, log
 from typing import List, Optional, Tuple
 
@@ -18,7 +19,7 @@ from .shared import VADUG, PersonalityVector
 from .word_classifier import WordRole, classify_sentence, _clean, TIME_WORDS
 from .proximity import proximity_coefficient
 from .vocabulary import VOCABULARY
-from .structures import StructureDetector, StructureMatch
+from .structures import StructureDetector, StructureMatch, _CRISIS_TIER_PATTERNS
 from .force_flow import resolve_force_flow, compute_flow_modifiers, compute_intent
 from .phase import is_solvent, get_phase
 
@@ -808,6 +809,35 @@ def interpret_context(context: dict) -> dict:
 
 # ── Stage 3: Compute Coefficients (structure detection + force flow) ─
 
+def _structures_by_sentence(detector, roles, words) -> list:
+    """Look for structures in one sentence at a time.
+
+    A structure is how the words of a sentence stand to one another. Words of
+    two sentences do not make one: "I can't believe it! We won!" holds no
+    "can't ... we". Of the same structure in several sentences the surest
+    counts, once, as it would in one.
+    """
+    ends = [i + 1 for i, word in enumerate(words)
+            if word.rstrip("\"')*").endswith((".", "!", "?"))]
+    if len(words) != len(roles) or not [e for e in ends if e < len(words)]:
+        return detector.detect_all(roles)
+    if ends[-1] != len(words):
+        ends.append(len(words))
+    surest = {}
+    start = 0
+    for end in ends:
+        sentence = [replace(r, position=i) for i, r in enumerate(roles[start:end])]
+        for match in detector.detect_all(sentence):
+            match.matched_indices = [i + start for i in match.matched_indices]
+            held = surest.get(match.pattern)
+            if held is None or match.confidence > held.confidence:
+                surest[match.pattern] = match
+        start = end
+    if any(p in _CRISIS_TIER_PATTERNS for p in surest):
+        surest.pop("MUNDANE_HYPERBOLE", None)
+    return list(surest.values())
+
+
 def compute_coefficients(context: dict) -> dict:
     """Detect structures and resolve force flow.
 
@@ -817,7 +847,7 @@ def compute_coefficients(context: dict) -> dict:
     roles = context["roles"]
 
     detector = StructureDetector()
-    structures = detector.detect_all(roles)
+    structures = _structures_by_sentence(detector, roles, context["words"])
 
     force_flow = resolve_force_flow(roles, heard=context.get("perspective") == "listener")
     flow_mods = compute_flow_modifiers(force_flow)
