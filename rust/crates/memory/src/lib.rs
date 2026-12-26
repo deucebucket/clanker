@@ -27,4 +27,4 @@ pub use claims::{Ask, Owner};
 pub use passages::passages;
 pub use store::{Cue, Entry, Filled, Link, MemoryStore, OpenError, Recalled};
 pub use tagger::{tag, Kinds, Parsed, Part, Phrase, Tagged};
-pub use voice::Fluency;
+pub use voice::{Fluency, Marked};

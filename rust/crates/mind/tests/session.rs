@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use clanker_mind::{Disposition, EngineProcess, Mind};
+use clanker_mind::{Disposition, EngineProcess, Lesson, Mind};
 use clanker_testkit::SplitMix64;
 
 fn repo() -> PathBuf {
@@ -195,7 +195,7 @@ fn it_answers_on_the_subject_it_is_asked_about() {
             "{}{}{}",
             ["b", "d", "f", "g", "k", "l", "m", "p"][a],
             ["a", "e", "i", "o", "u"][b],
-            ["rrin", "ltom", "vask", "ndel", "ggot", "mmer"][k]
+            ["rrin", "ltom", "vask", "ndel", "gwen", "mmer"][k]
         )
     };
     let mut talk = String::new();
@@ -284,4 +284,120 @@ fn between_answers_that_fit_it_says_the_one_that_helps() {
             assert!(reply.said.unwrap().text.contains("wonderful"));
         }
     }
+}
+
+/// "Why?" says nothing by itself. The same short question is asked after
+/// hundreds of different lines, and what is answered has to follow from the
+/// line it was asked about, whoever is asking and however they are mixed.
+#[test]
+fn a_short_question_is_answered_from_the_line_before_it() {
+    const THINGS: usize = 40;
+    let word = |s: usize, k: usize| {
+        const HEAD: [&str; 10] = [
+            "bar", "cor", "dul", "fen", "gam", "hol", "jun", "kel", "mor", "nap",
+        ];
+        const TAIL: [&str; 8] = ["ick", "oot", "ash", "ern", "ulp", "ane", "ost", "imb"];
+        let n = s * 2 + k;
+        format!("{}{}", HEAD[n % 10], TAIL[n / 10 % 8])
+    };
+    let asks = ["Why?", "What?", "How so?", "Really?"];
+    let mut talk = String::new();
+    for round in 0..12 {
+        for s in 0..THINGS {
+            talk += &format!(
+                "Tell me something.\nI saw the {}.\n{}\nBecause of the {}.\n\n",
+                word(s, 0),
+                asks[(round + s) % asks.len()],
+                word(s, 1)
+            );
+        }
+    }
+    let mut mind = open(&fresh("short.words"), Disposition::EVEN, false);
+    mind.overhear_all(&repo(), &talk, 4).unwrap();
+    let (mut right, mut asked) = (0, 0);
+    for n in 0..200 {
+        let who = format!("visitor{n}");
+        let told = mind.hear(&who, "Tell me something.").unwrap().said.unwrap();
+        let Some(s) = (0..THINGS).find(|&s| told.text.contains(&word(s, 0))) else {
+            continue;
+        };
+        let reply = mind.hear(&who, asks[n % asks.len()]).unwrap();
+        asked += 1;
+        right += usize::from(
+            reply
+                .drafts
+                .iter()
+                .take(1)
+                .any(|d| d.text.contains(&word(s, 1))),
+        );
+    }
+    println!("{right} of {asked} followed from the line before");
+    assert!(asked >= 100, "{asked}");
+    assert!(right * 10 >= asked * 9, "{right} of {asked}");
+}
+
+/// Two answers are heard equally often after every kind of remark. A tutor
+/// marks them on some remarks, and the mind has to choose by that on remarks
+/// the tutor never saw, still know it after a restart, and turn round when
+/// it is taught the other way.
+#[test]
+fn what_a_tutor_marks_wrong_is_said_no_more_on_any_remark() {
+    let places = [
+        "harbour", "mill", "bridge", "market", "tower", "forest", "island", "castle", "tunnel",
+        "valley", "orchard", "museum", "stable", "chapel", "quarry", "meadow", "library", "bakery",
+        "station", "theatre",
+    ];
+    let answers = ["That sounds lovely.", "That sounds gravel."];
+    let mut talk = String::new();
+    for round in 0..10 {
+        for place in places {
+            talk += &format!(
+                "I walked to the {place}.\n{}\n\nI walked to the {place}.\n{}\n\n",
+                answers[round % 2],
+                answers[1 - round % 2]
+            );
+        }
+    }
+    let path = fresh("tutor.words");
+    let mut mind = open(&path, Disposition::EVEN, false);
+    mind.overhear_all(&repo(), &talk, 4).unwrap();
+    let lessons = |good: usize| {
+        let marked = places[..10].iter().map(|place| {
+            format!(
+                "I walked to the {place}.\n+ {}\n- {}\tsounds\n",
+                answers[good],
+                answers[1 - good]
+            )
+        });
+        Lesson::parse(&marked.collect::<Vec<_>>().join("\n"))
+    };
+    // The drafts are asked, not the reply: it does not repeat itself.
+    let better = |mind: &mut Mind<EngineProcess>, good: usize| {
+        for (n, place) in places[10..].iter().enumerate() {
+            let who = format!("visitor{good}{n}");
+            let reply = mind
+                .hear(&who, &format!("I walked to the {place}."))
+                .unwrap();
+            let worth = |a: &str| {
+                let draft = reply.drafts.iter().find(|d| d.text == a);
+                draft
+                    .unwrap_or_else(|| panic!("{a} {:?}", reply.drafts))
+                    .worth()
+            };
+            assert!(
+                worth(answers[good]) > worth(answers[1 - good]) + 0.1,
+                "{place}"
+            );
+        }
+    };
+    assert_eq!(mind.tutor(&lessons(0), 8).unwrap(), 10);
+    better(&mut mind, 0);
+    mind.close().unwrap();
+    let mut mind = open(&path, Disposition::EVEN, false);
+    better(&mut mind, 0);
+    // Marks that tell nothing apart teach nothing.
+    let same = Lesson::parse("I walked to the mill.\n+ That sounds lovely.\n+ Good.\n");
+    assert_eq!(mind.tutor(&same, 8).unwrap(), 0);
+    mind.tutor(&lessons(1), 60).unwrap();
+    better(&mut mind, 1);
 }

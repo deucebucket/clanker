@@ -12,14 +12,14 @@ use crate::codec::{Pack, Unpack};
 use crate::deeds::Deeds;
 use crate::manner::Manner;
 use crate::tagger::{tag, Kinds, Parsed, Part};
-use crate::voice::{Fluency, Moment, Voice};
+use crate::voice::{Fluency, Marked, Moment, Voice};
 use crate::web::{tokenize, Web, WordId};
 
-const MAGIC: &[u8; 8] = b"CLKWTS06";
-/// The same, from before words were sorted into kinds.
-const MAGIC_UNSORTED: &[u8; 8] = b"CLKWTS05";
-/// The same, from before pairs were tied to what comes later in a sentence.
-const MAGIC_NEAR: &[u8; 8] = b"CLKWTS04";
+/// What a weights file starts with, before the digit of its version.
+const MAGIC: &[u8; 7] = b"CLKWTS0";
+/// The version written. Every one from [`OLDEST`] on can be read.
+const VERSION: u8 = 7;
+const OLDEST: u8 = 4;
 /// Intent is not a feeling a word carries.
 const FEELING: Raw = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0];
 /// Feeling distance at which a tie's fit to a mood has fallen to 1/e.
@@ -103,6 +103,8 @@ pub struct Cue<'a> {
     pub text: &'a str,
     /// How it read.
     pub felt: Vadugwi,
+    /// The line they said it in answer to, if there was one.
+    pub earlier: Option<&'a str>,
     /// How the listener feels now.
     pub state: Vadugwi,
     /// Where they should end up; their baseline.
@@ -265,9 +267,9 @@ impl Weights {
         pack_facts(out, &self.own);
     }
 
-    fn unpack(from: &mut Unpack<'_>, far: bool, shape: bool) -> Option<Self> {
+    fn unpack(from: &mut Unpack<'_>, version: u8) -> Option<Self> {
         let web = Web::unpack(from)?;
-        let voice = Voice::unpack(from, far, shape)?;
+        let voice = Voice::unpack(from, version)?;
         let kinds = Kinds::unpack(from)?;
         let classes = Classes::unpack(from)?;
         let manner = Manner::unpack(from)?;
@@ -347,12 +349,20 @@ impl MemoryStore {
         self.all.voice.read(text);
     }
 
-    /// Learn from a reply overheard: `text` answered `before`. Call
-    /// [`MemoryStore::settle`] when the reading is done.
-    pub fn overhear(&mut self, before: (&str, Vadugwi), text: &str, reading: &Reading) {
+    /// Learn from a reply overheard: `text` answered `before`, which came
+    /// after `earlier`. Call [`MemoryStore::settle`] when the reading is done.
+    pub fn overhear(
+        &mut self,
+        earlier: Option<&str>,
+        before: (&str, Vadugwi),
+        text: &str,
+        reading: &Reading,
+    ) {
         self.all.words(text, reading);
         let names = &self.all.names;
-        self.all.voice.reply(before.0, before.1, text, names);
+        self.all
+            .voice
+            .reply(earlier, before.0, before.1, text, names);
         self.all.manner.learn(before.1, reading.felt);
     }
 
@@ -376,7 +386,9 @@ impl MemoryStore {
             weights.words(text, reading);
             weights.voice.read(text);
             if let Some((said, read)) = answering {
-                weights.voice.reply(said, read, text, &weights.names);
+                weights
+                    .voice
+                    .reply(earlier, said, read, text, &weights.names);
                 weights.manner.learn(read, reading.felt);
             }
             weights.told(who, earlier, text, after);
@@ -650,6 +662,7 @@ impl MemoryStore {
         Moment {
             text: cue.text,
             felt: cue.felt,
+            earlier: cue.earlier,
             pull,
             own_name: self.all.own.get(NAME).map(|f| f.value.as_str()),
             names: &self.all.names,
@@ -660,6 +673,32 @@ impl MemoryStore {
     pub fn holds(&self, cue: &Cue<'_>, reply: &str) -> f64 {
         let pull = HashMap::new();
         self.all.voice.holds(&self.moment(cue, &pull), reply)
+    }
+
+    /// How well the words and joins of a reply have gone over before.
+    pub fn taught(&self, cue: &Cue<'_>, reply: &str) -> f64 {
+        let pull = HashMap::new();
+        self.all.voice.taught(&self.moment(cue, &pull), reply)
+    }
+
+    /// Learn from marks on several replies to one remark. `worth` is what
+    /// each is worth by everything else that is weighed, and `rate` how much
+    /// one lesson changes. Returns how much more, or less, often each should
+    /// have been chosen. Call [`MemoryStore::settle`] when done.
+    pub fn lesson(
+        &mut self,
+        cue: &Cue<'_>,
+        drafts: &[Marked],
+        worth: &[f64],
+        rate: f64,
+    ) -> Vec<f64> {
+        let pull = HashMap::new();
+        let moment = self.moment(cue, &pull);
+        let (changes, moves) = self.all.voice.lesson(&moment, drafts, worth, rate);
+        self.all.voice.learn(&changes, None);
+        let words = self.all.voice.words();
+        self.fresh.voice.learn(&changes, Some(words));
+        moves
     }
 
     /// How well a finished reply answers `cue` as a whole.
@@ -793,6 +832,7 @@ fn fresh_path(path: &Path) -> PathBuf {
 /// the new one, and readable only by its owner.
 fn save(path: &Path, settled: u32, weights: &Weights, durable: bool) -> io::Result<()> {
     let mut out = Pack(MAGIC.to_vec());
+    out.0.push(b'0' + VERSION);
     out.u32(settled);
     weights.pack(&mut out);
     let hash = fnv1a64(&out.0);
@@ -826,14 +866,18 @@ fn load(path: &Path) -> Result<Option<(u32, Weights)>, OpenError> {
     let damaged = || OpenError::Damaged(path.to_owned());
     let at = bytes.len().checked_sub(8).ok_or_else(damaged)?;
     let (body, hash) = bytes.split_at(at);
-    let shape = body.starts_with(MAGIC);
-    let far = shape || body.starts_with(MAGIC_UNSORTED);
-    if !(far || body.starts_with(MAGIC_NEAR)) || fnv1a64(body).to_le_bytes() != hash {
+    let version = match body.strip_prefix(MAGIC) {
+        Some(&[digit, ..]) if (OLDEST..=VERSION).contains(&digit.wrapping_sub(b'0')) => {
+            digit - b'0'
+        }
+        _ => return Err(damaged()),
+    };
+    if fnv1a64(body).to_le_bytes() != hash {
         return Err(damaged());
     }
-    let mut from = Unpack(&body[MAGIC.len()..]);
+    let mut from = Unpack(&body[MAGIC.len() + 1..]);
     let settled = from.u32().ok_or_else(damaged)?;
-    let weights = Weights::unpack(&mut from, far, shape).ok_or_else(damaged)?;
+    let weights = Weights::unpack(&mut from, version).ok_or_else(damaged)?;
     if !from.0.is_empty() {
         return Err(damaged());
     }

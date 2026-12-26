@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use clanker_dynamics::{express, receive, solve, ContagionEstimator, Params, Reach};
-use clanker_memory::{Cue, Fluency, MemoryStore, OpenError, Recalled};
+use clanker_memory::{Cue, Fluency, Marked, MemoryStore, OpenError, Recalled};
 use clanker_vadugwi::{Raw, Reading, Vadugwi};
 
 use crate::saved::{self, Person, Saved};
@@ -23,6 +23,17 @@ const DRAFTS: usize = 24;
 const ANSWERS: f64 = 1.0;
 /// How much it counts that a draft holds together at its weakest join.
 const HOLDS: f64 = 0.2;
+/// How much it counts how replies with a draft's words and joins went over.
+const TAUGHT: f64 = 1.0;
+/// How much it counts that a draft says more, by the logarithm of its words.
+/// Most of what is weighed is an average, so without this a mind that has
+/// been corrected learns to say next to nothing.
+const SAYS: f64 = 0.0;
+/// How much the first round over a tutor's lessons changes. Each later round
+/// changes less.
+const LESSON: f64 = 0.5;
+/// How much of that goes to how long the replies were.
+const LENGTH: f64 = 0.2;
 /// How much it still counts, among finished drafts, how likely a draft was to
 /// be put together.
 const FIT: f64 = 0.0;
@@ -66,6 +77,55 @@ pub struct Composed {
     pub answers: f64,
     /// How well it holds together, by the least likely join in it.
     pub holds: f64,
+    /// How replies with its words and joins went over before.
+    pub taught: f64,
+}
+
+/// A remark and several replies to it, marked by a tutor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lesson {
+    /// What was said.
+    pub remark: String,
+    /// The replies.
+    pub drafts: Vec<Marked>,
+}
+
+fn says(text: &str) -> f64 {
+    (text.split_whitespace().count() as f64).ln_1p()
+}
+
+impl Lesson {
+    /// Read lessons: a remark on a line of its own, then each reply on a
+    /// line that opens with `*` if it was among the best, `+` if it was good
+    /// or `-` if not, with any words that were wrong after a tab, and an empty
+    /// line at the end.
+    pub fn parse(text: &str) -> Vec<Self> {
+        let marked = |line: &str| {
+            let (mark, rest) = line.split_once(' ')?;
+            let (good, best) = match mark {
+                "*" => (true, true),
+                "+" => (true, false),
+                "-" => (false, false),
+                _ => return None,
+            };
+            let (text, wrong) = rest.split_once('\t').unwrap_or((rest, ""));
+            Some(Marked {
+                text: text.to_owned(),
+                good,
+                best,
+                wrong: wrong.split_whitespace().map(str::to_owned).collect(),
+            })
+        };
+        text.split("\n\n")
+            .filter_map(|part| {
+                let mut lines = part.trim_matches('\n').lines();
+                Some(Self {
+                    remark: lines.next()?.to_owned(),
+                    drafts: lines.filter_map(marked).collect(),
+                })
+            })
+            .collect()
+    }
 }
 
 impl Composed {
@@ -77,6 +137,8 @@ impl Composed {
             + SUITS * self.suits
             + STEER * self.steers
             + FIT * self.fit
+            + TAUGHT * self.taught
+            + SAYS * says(&self.text)
     }
 }
 
@@ -255,9 +317,11 @@ impl<R: Reader> Mind<R> {
         );
 
         let target = self.aim(speaker);
+        let earlier = last.as_ref().and_then(|l| l.told.as_ref());
         let cue = Cue {
             text,
             felt: heard.felt,
+            earlier: earlier.map(|(said, _)| said.as_str()),
             state: speaker,
             target,
         };
@@ -280,14 +344,8 @@ impl<R: Reader> Mind<R> {
                 filled = Some(answer.thing);
             } else {
                 for (fit, text) in self.store.speak(&cue, &recalled, DRAFTS) {
-                    let answers = self.store.answering(&cue, &text);
-                    let holds = self.store.holds(&cue, &text);
-                    let draft = self.draft(speaker, heard.felt, fit, text)?;
-                    drafts.push(Composed {
-                        answers,
-                        holds,
-                        ..draft
-                    });
+                    let draft = self.weighed(speaker, &cue, fit, text)?;
+                    drafts.push(draft);
                 }
             }
         }
@@ -381,7 +439,70 @@ impl<R: Reader> Mind<R> {
             suits: self.store.suits(heard, reading),
             answers: 0.0,
             holds: 0.0,
+            taught: 0.0,
         })
+    }
+
+    /// A draft with everything the mind chooses by.
+    fn weighed(
+        &mut self,
+        listener: Vadugwi,
+        cue: &Cue<'_>,
+        fit: f64,
+        text: String,
+    ) -> io::Result<Composed> {
+        Ok(Composed {
+            answers: self.store.answering(cue, &text),
+            holds: self.store.holds(cue, &text),
+            taught: self.store.taught(cue, &text),
+            ..self.draft(listener, cue.felt, fit, text)?
+        })
+    }
+
+    /// Learn from a tutor's marks on replies: which words and joins go over,
+    /// and which do not. Returns how many lessons had something to teach,
+    /// which takes a good reply and a bad one.
+    pub fn tutor(&mut self, lessons: &[Lesson], rounds: usize) -> io::Result<usize> {
+        let mut ready = Vec::new();
+        for lesson in lessons {
+            let good = lesson.drafts.iter().filter(|d| d.good).count();
+            let best = lesson.drafts.iter().filter(|d| d.best).count();
+            if good == 0 || (good == lesson.drafts.len() && (best == 0 || best == good)) {
+                continue;
+            }
+            let felt = self.reader.read(&lesson.remark)?.felt;
+            let cue = Cue {
+                text: &lesson.remark,
+                felt,
+                earlier: None,
+                state: felt,
+                target: self.aim(felt),
+            };
+            let mut worth = Vec::new();
+            for draft in &lesson.drafts {
+                let weighed = self.weighed(felt, &cue, 0.0, draft.text.clone())?;
+                worth.push(weighed.worth() - TAUGHT * weighed.taught);
+            }
+            ready.push((cue, &lesson.drafts, worth));
+        }
+        // Long replies are marked down more often. That is learned apart and
+        // then left out, so that no word is blamed for the company it kept.
+        let mut long = -SAYS;
+        for round in 0..rounds {
+            let rate = LESSON / (1 + round) as f64;
+            for (cue, drafts, worth) in &ready {
+                let lengths = drafts.iter().map(|d| says(&d.text));
+                let worth: Vec<f64> = lengths
+                    .clone()
+                    .zip(worth)
+                    .map(|(l, w)| w + long * l)
+                    .collect();
+                let moves = self.store.lesson(cue, drafts, &worth, rate);
+                long += LENGTH * rate * lengths.zip(moves).map(|(l, m)| l * m).sum::<f64>();
+            }
+        }
+        self.store.settle()?;
+        Ok(ready.len())
     }
 
     /// Read a book, and keep what it does to the weights. Returns how many
@@ -405,9 +526,11 @@ impl<R: Reader> Mind<R> {
         if let Some((text, reading)) = turns.first() {
             self.store.read(text, reading);
         }
-        for pair in turns.windows(2) {
+        for (n, pair) in turns.windows(2).enumerate() {
             let ((before, felt), (text, reading)) = (pair[0], pair[1]);
-            self.store.overhear((before, felt.felt), text, reading);
+            let earlier = n.checked_sub(1).map(|n| turns[n].0);
+            self.store
+                .overhear(earlier, (before, felt.felt), text, reading);
         }
     }
 

@@ -49,10 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(s) => println!("  {}   [{took:.0?}]", s.text),
             None => println!("  (nothing)"),
         }
-        for d in reply.drafts.iter().take(4) {
+        for d in &reply.drafts {
             println!(
-                "    {:6.2} {:+.2} {:+.2}  {}",
-                d.fit, d.suits, d.steers, d.text
+                "    {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}  {}",
+                d.fit, d.answers, d.holds, d.suits, d.steers, d.taught, d.text
             );
         }
     }

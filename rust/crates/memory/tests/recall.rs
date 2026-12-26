@@ -189,6 +189,7 @@ fn what_comes_to_mind_leans_toward_what_helps() {
     let cue = Cue {
         text: "the statue",
         felt: feeling(60),
+        earlier: None,
         state: feeling(60),
         target: Vadugwi::NEUTRAL,
     };

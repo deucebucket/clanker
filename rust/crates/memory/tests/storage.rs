@@ -73,6 +73,7 @@ fn told(store: &MemoryStore) -> String {
             let cue = Cue {
                 text,
                 felt: Vadugwi::NEUTRAL,
+                earlier: None,
                 state: Vadugwi::NEUTRAL,
                 target: Vadugwi::NEUTRAL,
             };

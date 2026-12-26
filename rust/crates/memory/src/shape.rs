@@ -31,7 +31,7 @@ const BEFORE: Kind = UNSORTED + 1;
 const BACK: usize = 4;
 /// Pretended meetings that keep one sentence, heard once, from being a path
 /// to follow: a shape has to be met many times before it is believed.
-const DOUBT: f64 = 50.0;
+const DOUBT: f64 = 600.0;
 
 /// What has followed one run of kinds.
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -299,7 +299,7 @@ mod tests {
         let mut shape = Shape::default();
         // 1 2 3 4 0 and 4 0 are sentences; 1 2 3 0 is not, though "3 0"
         // closes one of them.
-        for _ in 0..200 {
+        for _ in 0..6000 {
             shape.learn(&[1, 2, 3, 4, 0]);
             shape.learn(&[5, 3, 0]);
         }

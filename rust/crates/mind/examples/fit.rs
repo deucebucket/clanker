@@ -80,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for talk in learn {
         for pair in talk.windows(2) {
             let (before, after) = (&pair[0], &pair[1]);
-            store.overhear((&before.0, before.1.felt), &after.0, &after.1);
+            store.overhear(None, (&before.0, before.1.felt), &after.0, &after.1);
         }
     }
     store.fade();
@@ -93,6 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let cue = Cue {
                 text: &pair[0].0,
                 felt: pair[0].1.felt,
+                earlier: None,
                 state: pair[0].1.felt,
                 target: Vadugwi::NEUTRAL,
             };

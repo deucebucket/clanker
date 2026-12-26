@@ -42,6 +42,14 @@ const FIRST_WORD: Token = 8;
 const ALONE: Token = Token::MAX;
 /// Marks a cue that is how the remark read, not a word in it.
 const FEELING: Token = Token::MAX - 1;
+/// Marks a cue that is a word of the line before the remark, which the mind
+/// itself said if it is in the conversation. What such a word leads to two
+/// lines on is counted apart: after "I'm so annoyed" and "Me?" comes
+/// something else than after "I'm so annoyed".
+const EARLIER: Token = Token::MAX - 2;
+/// Counts the replies that had a line before the remark. A word of that line
+/// is rare or common among such lines, not among all that was ever heard.
+const ANY_EARLIER: (Token, Token) = (START, EARLIER);
 
 /// Marks an answer that is two words side by side: "sorry" answers bad news
 /// whoever is sorry, and "I'm sorry" says who. The rest is its number.
@@ -59,6 +67,15 @@ const FINE_DOUBT: f64 = 32.0;
 
 /// Pretended meetings when a join between words is judged.
 const JOIN_DOUBT: f64 = 20.0;
+
+/// How fast what was taught is let go of when it comes up again, so that no
+/// word is praised or blamed without end.
+const FORGET: f64 = 0.02;
+/// How often a reply that fits should be chosen, against one that also shows
+/// it was listening.
+const MERELY_GOOD: f64 = 0.3;
+/// What a word loses for being crossed out.
+const CROSSED: f64 = 0.1;
 
 /// Paths kept alive at each step of the search.
 const BEAM: usize = 120;
@@ -122,22 +139,44 @@ pub struct Fluency {
     pub toward: f64,
     /// How much it counts that the telling words of a reply were picked.
     pub picked: f64,
+    /// How much a word of the line before counts against one of the remark
+    /// itself. All are weighed together, so the less the remark says, the
+    /// more the line before it decides.
+    pub earlier: f64,
+    /// How much it counts, while a sentence is built, how replies with these
+    /// words and joins went over.
+    pub taught: f64,
+}
+
+/// One of several replies to the same remark, marked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marked {
+    /// The reply.
+    pub text: String,
+    /// Whether it was a fitting thing to say.
+    pub good: bool,
+    /// Whether it was among the best of the fitting ones.
+    pub best: bool,
+    /// The words in it that were wrong.
+    pub wrong: Vec<String>,
 }
 
 impl Default for Fluency {
     fn default() -> Self {
         Self {
             pair: 0.7,
-            pull: 1.5,
+            pull: 2.5,
             doubt: 128.0,
             share: 0.75,
             sides: 1.0,
             mind: 0.5,
-            bland: 0.9,
+            bland: 1.0,
             whole: 1.0,
             shape: 2.0,
             toward: 1.0,
             picked: 0.5,
+            earlier: 0.35,
+            taught: 1.0,
         }
     }
 }
@@ -249,6 +288,8 @@ pub(crate) struct Voice {
     /// Pairs of neighbours in replies, by number, and the replies each was in.
     pairs: HashMap<(Token, Token), Token>,
     paired: Vec<((Token, Token), u32)>,
+    /// How replies went over that held each word (under [`ALONE`]) or join.
+    taught: HashMap<(Token, Token), f32>,
     /// The kinds of words, and which follow which.
     pub shape: Shape,
     pub fluency: Fluency,
@@ -260,6 +301,8 @@ pub(crate) struct Moment<'a> {
     pub text: &'a str,
     /// How it read.
     pub felt: Vadugwi,
+    /// The line it was said in answer to.
+    pub earlier: Option<&'a str>,
     /// A bonus for words that belong to the moment.
     pub pull: &'a HashMap<String, f64>,
     /// The mind's own name.
@@ -357,17 +400,7 @@ struct Gains<'a> {
 impl<'a> Gains<'a> {
     fn new(voice: &'a Voice, moment: &Moment<'_>, value: Option<&str>) -> Self {
         let how = &voice.fluency;
-        let mut cues: Vec<(f64, &BTreeMap<Token, u32>, f64)> = voice
-            .cues_of(moment.text, moment.felt, value, true)
-            .into_iter()
-            .filter_map(|cue| {
-                let met = *voice.cues.get(&cue)?;
-                let answers = voice.answers.get(&cue)?;
-                // Squared, so that one telling word outweighs many plain ones.
-                let tells = (f64::from(voice.replies) / f64::from(met)).ln().powi(2);
-                (met >= CUE_LEAST).then_some((tells, answers, f64::from(met)))
-            })
-            .collect();
+        let mut cues = voice.telling(moment, value);
         let most = cues.iter().map(|c| c.0).fold(1e-9, f64::max);
         let told = cues.iter().map(|c| c.0 / most).sum::<f64>();
         let whole = most * told.max(1.0).powf(how.share);
@@ -449,7 +482,15 @@ impl Voice {
 
     /// Learn a reply: its word order, and which words answered `before`,
     /// which read as `felt`.
-    pub fn reply(&mut self, before: &str, felt: Vadugwi, text: &str, names: &Names) {
+    /// `earlier` is the line `before` was said in answer to.
+    pub fn reply(
+        &mut self,
+        earlier: Option<&str>,
+        before: &str,
+        felt: Vadugwi,
+        text: &str,
+        names: &Names,
+    ) {
         let value = given(before, names);
         let own = own_name(text, names);
         let (mut a, mut b) = (TURN, TURN);
@@ -481,9 +522,11 @@ impl Voice {
         }
         self.step(&mut a, &mut b, STOP, false, false);
 
-        for (sentence, _) in parse(before) {
-            for word in &sentence {
-                self.intern(&word.low);
+        for text in [Some(before), earlier].into_iter().flatten() {
+            for (sentence, _) in parse(text) {
+                for word in &sentence {
+                    self.intern(&word.low);
+                }
             }
         }
         self.replies += 1;
@@ -495,7 +538,9 @@ impl Voice {
             self.paired[(pair ^ PAIR) as usize].1 += 1;
             used.insert(pair);
         }
-        for cue in self.cues_of(before, felt, value.as_deref(), false) {
+        let mut cues = self.cues_of(before, felt, value.as_deref(), false);
+        cues.extend(self.cues_before(earlier));
+        for cue in cues {
             *self.cues.entry(cue).or_default() += 1;
             let answers = self.answers.entry(cue).or_default();
             for &token in &used {
@@ -628,6 +673,50 @@ impl Voice {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// The words of the line before a remark, as cues.
+    fn cues_before(&self, earlier: Option<&str>) -> BTreeSet<(Token, Token)> {
+        let sentences = earlier.map(parse).unwrap_or_default();
+        let words = sentences.iter().flat_map(|(sentence, _)| sentence);
+        let mut cues: BTreeSet<_> = words
+            .filter_map(|w| Some((*self.ids.get(&w.low)?, EARLIER)))
+            .collect();
+        if !cues.is_empty() {
+            cues.insert(ANY_EARLIER);
+        }
+        cues
+    }
+
+    /// Everything a moment holds that has been met often enough to go by:
+    /// how telling it is, what answered it, and how often it was met.
+    fn telling(
+        &self,
+        moment: &Moment<'_>,
+        value: Option<&str>,
+    ) -> Vec<(f64, &BTreeMap<Token, u32>, f64)> {
+        let mut cues = self.cues_of(moment.text, moment.felt, value, true);
+        cues.extend(self.cues_before(moment.earlier));
+        let earliers = self.cues.get(&ANY_EARLIER).copied().unwrap_or(0);
+        cues.into_iter()
+            .filter(|&cue| cue != ANY_EARLIER)
+            .filter_map(|cue| {
+                let met = *self.cues.get(&cue)?;
+                let answers = self.answers.get(&cue)?;
+                // Squared, so that one telling word outweighs many plain ones.
+                let (of, counts) = if cue.1 == EARLIER {
+                    (earliers, self.fluency.earlier)
+                } else {
+                    (self.replies, 1.0)
+                };
+                let tells = (f64::from(of) / f64::from(met)).ln().powi(2);
+                (met >= CUE_LEAST && counts > 0.0).then_some((
+                    tells * counts,
+                    answers,
+                    f64::from(met),
+                ))
+            })
+            .collect()
     }
 
     /// Sort every word into a kind by the words beside it, going by the
@@ -823,6 +912,9 @@ impl Voice {
         self.lates += other.lates;
         self.replies += other.replies;
         self.shape.absorb(&other.shape);
+        for (&(a, b), w) in &other.taught {
+            *self.taught.entry((to(a), to(b))).or_default() += w;
+        }
         for (&c, n) in &other.cues {
             *self.cues.entry(cue(c)).or_default() += n;
         }
@@ -903,6 +995,11 @@ impl Voice {
             }
         });
         self.shape.pack(out);
+        out.table(&self.taught, |out, (a, b), &w| {
+            out.u32(a);
+            out.u32(b);
+            out.f32s(&[w]);
+        });
     }
 
     fn pack_pairs(&self, out: &mut Pack) {
@@ -914,9 +1011,10 @@ impl Voice {
         }
     }
 
-    /// `far` says whether the ties to later words were packed at all, and
-    /// `shape` whether the kinds of words and the pairs that answer were.
-    pub fn unpack(from: &mut Unpack<'_>, far: bool, shape: bool) -> Option<Self> {
+    /// Files before version 5 have no ties to later words, before 6 no kinds
+    /// of words and no pairs that answer, and before 7 nothing taught.
+    pub fn unpack(from: &mut Unpack<'_>, version: u8) -> Option<Self> {
+        let (far, shape) = (version >= 5, version >= 6);
         let mut voice = Self::default();
         let words = from.u32()?;
         for n in 0..words {
@@ -1013,6 +1111,19 @@ impl Voice {
         }
         if shape {
             voice.shape = Shape::unpack(from)?;
+        }
+        if version >= 7 {
+            for _ in 0..from.u32()? {
+                let (a, b) = (from.u32()?, known(from.u32()?)?);
+                if a != ALONE {
+                    known(a)?;
+                }
+                let [w] = from.f32s()?;
+                if !w.is_finite() {
+                    return None;
+                }
+                voice.taught.insert((a, b), w);
+            }
         }
         Some(voice)
     }
@@ -1196,21 +1307,27 @@ impl Voice {
         picked.iter().map(promise).collect()
     }
 
+    /// What was taught of going on from one word to the next.
+    fn told(&self, before: Token, token: Token) -> f64 {
+        let of = |m| self.taught.get(&m).map_or(0.0, |&w| f64::from(w));
+        let word = if token == STOP {
+            0.0
+        } else {
+            of((ALONE, token))
+        };
+        self.fluency.taught * (word + of((before, token)))
+    }
+
     fn worth(&self, given: f64, alone: f64, words: usize) -> f64 {
         (given - self.fluency.bland * alone) / words.max(1) as f64
     }
 
-    /// How likely `text` is as a reply to the moment, and how likely it is
-    /// after anything at all, in log-likelihood over the words that could
-    /// be weighed, and how many those were.
-    pub fn weigh(&self, moment: &Moment<'_>, text: &str) -> (f64, f64, usize) {
+    /// A reply as tokens, its closing marks among them. `None` is a word
+    /// never met.
+    fn tokens(&self, moment: &Moment<'_>, text: &str) -> Vec<Option<Token>> {
         let value = given(moment.text, moment.names);
-        let gains = Gains::new(self, moment, value.as_deref());
         let own = own_name(text, moment.names);
-        let (mut a, mut b) = (TURN, TURN);
-        let (mut with, mut without, mut words) = (0.0, 0.0, 0);
-        let mut kinds = [Kind([0.5; 2]); 2];
-        let mut tokens: Vec<Option<Token>> = Vec::new();
+        let mut tokens = Vec::new();
         for (sentence, kind) in parse(text) {
             tokens.extend(sentence.iter().map(|w| {
                 if value.as_ref() == Some(&w.low) {
@@ -1223,6 +1340,110 @@ impl Voice {
             }));
             tokens.push(Some(1 + kind as Token));
         }
+        tokens
+    }
+
+    /// The words of a reply and the joins between them, each once.
+    fn makings(&self, moment: &Moment<'_>, text: &str) -> BTreeSet<(Token, Token)> {
+        let mut out = BTreeSet::new();
+        let mut before = Some(TURN);
+        for token in self.tokens(moment, text).into_iter().chain([Some(STOP)]) {
+            out.extend(token.filter(|&t| t != STOP).map(|t| (ALONE, t)));
+            out.extend(before.zip(token));
+            before = token;
+        }
+        out
+    }
+
+    fn went(&self, makings: &BTreeSet<(Token, Token)>) -> f64 {
+        let all = makings.iter().filter_map(|m| self.taught.get(m));
+        all.map(|&w| f64::from(w)).sum::<f64>() / (makings.len().max(1) as f64).sqrt()
+    }
+
+    /// How well the words and joins of a reply have gone over before, by
+    /// what the mind was told of its own replies.
+    pub fn taught(&self, moment: &Moment<'_>, text: &str) -> f64 {
+        self.went(&self.makings(moment, text))
+    }
+
+    /// What marks on several replies to one moment change: words and joins of
+    /// good ones gain what those of bad ones lose, the more so the further
+    /// the mind was from choosing right. `worth` is what each is worth to it
+    /// by everything else it weighs. Returned beside the changes is how much
+    /// more, or less, often each reply should have been chosen.
+    pub fn lesson(
+        &self,
+        moment: &Moment<'_>,
+        drafts: &[Marked],
+        worth: &[f64],
+        rate: f64,
+    ) -> (Vec<(Token, Token, f32)>, Vec<f64>) {
+        let deserves = |d: &Marked| match (d.good, d.best) {
+            (true, true) => 1.0,
+            (true, false) => MERELY_GOOD,
+            (false, _) => 0.0,
+        };
+        let deserved: f64 = drafts.iter().map(deserves).sum();
+        let makings: Vec<_> = drafts
+            .iter()
+            .map(|d| self.makings(moment, &d.text))
+            .collect();
+        let all: Vec<f64> = makings
+            .iter()
+            .zip(worth)
+            .map(|(m, w)| w + self.went(m))
+            .collect();
+        let most = all.iter().copied().fold(f64::MIN, f64::max);
+        let shares: Vec<f64> = all.iter().map(|x| (x - most).exp()).collect();
+        let whole: f64 = shares.iter().sum();
+        let mut changes: BTreeMap<(Token, Token), f64> = BTreeMap::new();
+        let mut moves = Vec::new();
+        for ((draft, makings), share) in drafts.iter().zip(&makings).zip(shares) {
+            let wanted = deserves(draft) / deserved;
+            moves.push(wanted - share / whole);
+            let by = rate * (wanted - share / whole) / (makings.len().max(1) as f64).sqrt();
+            for &making in makings {
+                let held = self.taught.get(&making).copied().unwrap_or(0.0);
+                *changes.entry(making).or_default() += by - rate * FORGET * f64::from(held);
+            }
+            for word in &draft.wrong {
+                if let Some(&t) = self.ids.get(&word.to_lowercase()) {
+                    *changes.entry((ALONE, t)).or_default() -= rate * CROSSED;
+                }
+            }
+        }
+        let changes = changes.into_iter().map(|((a, b), by)| (a, b, by as f32));
+        (changes.collect(), moves)
+    }
+
+    /// Make the changes of a lesson worked out by `by`, which may know the
+    /// words under other numbers.
+    pub fn learn(&mut self, changes: &[(Token, Token, f32)], by: Option<&[String]>) {
+        for &(a, b, change) in changes {
+            let mut to = |t: Token| match by {
+                Some(words) if t >= FIRST_WORD && t != ALONE => self.intern(&words[t as usize]),
+                _ => t,
+            };
+            let making = (to(a), to(b));
+            *self.taught.entry(making).or_default() += change;
+        }
+    }
+
+    /// The words it knows, by number.
+    pub fn words(&self) -> &[String] {
+        &self.words
+    }
+
+    /// How likely `text` is as a reply to the moment, and how likely it is
+    /// after anything at all, in log-likelihood over the words that could
+    /// be weighed, and how many those were.
+    pub fn weigh(&self, moment: &Moment<'_>, text: &str) -> (f64, f64, usize) {
+        let value = given(moment.text, moment.names);
+        let gains = Gains::new(self, moment, value.as_deref());
+        let (mut a, mut b) = (TURN, TURN);
+        let (mut with, mut without, mut words) = (0.0, 0.0, 0);
+        let mut kinds = [Kind([0.5; 2]); 2];
+        let mut tokens = self.tokens(moment, text);
         tokens.push(Some(STOP));
         for token in tokens {
             let Some(token) = token else {
@@ -1253,30 +1474,12 @@ impl Voice {
     /// side by side often enough to tell, the second speaks for itself.
     pub fn answering(&self, moment: &Moment<'_>, text: &str) -> f64 {
         let value = given(moment.text, moment.names);
-        let own = own_name(text, moment.names);
-        let cues: Vec<(f64, f64, &BTreeMap<Token, u32>)> = self
-            .cues_of(moment.text, moment.felt, value.as_deref(), true)
-            .into_iter()
-            .filter_map(|cue| {
-                let met = *self.cues.get(&cue)?;
-                let tells = (f64::from(self.replies) / f64::from(met)).ln().powi(2);
-                (met >= CUE_LEAST).then_some((tells, f64::from(met), self.answers.get(&cue)?))
-            })
-            .collect();
+        let cues = self.telling(moment, value.as_deref());
         let told: f64 = cues.iter().map(|c| c.0).sum();
         let mut parts: BTreeSet<Token> = BTreeSet::new();
         let mut before = Some(TURN);
-        for (sentence, kind) in parse(text) {
-            let words = sentence.iter().map(|w| {
-                if value.as_ref() == Some(&w.low) {
-                    Some(VALUE)
-                } else if own.as_ref() == Some(&w.low) {
-                    Some(OWN)
-                } else {
-                    self.ids.get(&w.low).copied()
-                }
-            });
-            for token in words.chain([Some(1 + kind as Token)]) {
+        {
+            for token in self.tokens(moment, text) {
                 let pair = before.zip(token).and_then(|p| self.pairs.get(&p));
                 let told = pair.filter(|&&p| self.paired[(p ^ PAIR) as usize].1 >= PAIR_LEAST);
                 let alone = token.filter(|&t| self.used[t as usize] >= CUE_LEAST);
@@ -1289,7 +1492,7 @@ impl Voice {
         }
         let gain = |part: &Token| -> f64 {
             let usual = self.usual(*part);
-            let each = cues.iter().map(|(tells, met, answers)| {
+            let each = cues.iter().map(|(tells, answers, met)| {
                 let n = f64::from(answers.get(part).copied().unwrap_or(0));
                 tells * ((n + FINE_DOUBT * usual) / (met + FINE_DOUBT) / usual).ln()
             });
@@ -1302,21 +1505,10 @@ impl Voice {
     /// likely step from two words to the next. A sentence is as sound as its
     /// weakest join, and "look at!" is one bad join among good ones.
     pub fn holds(&self, moment: &Moment<'_>, text: &str) -> f64 {
-        let value = given(moment.text, moment.names);
-        let own = own_name(text, moment.names);
         let (mut a, mut b) = (TURN, TURN);
         let mut weakest = 0.0f64;
-        for (sentence, kind) in parse(text) {
-            let words = sentence.iter().map(|w| {
-                if value.as_ref() == Some(&w.low) {
-                    Some(VALUE)
-                } else if own.as_ref() == Some(&w.low) {
-                    Some(OWN)
-                } else {
-                    self.ids.get(&w.low).copied()
-                }
-            });
-            for token in words.chain([Some(1 + kind as Token)]) {
+        {
+            for token in self.tokens(moment, text) {
                 let token = token.unwrap_or(ALONE);
                 let met = |f: Option<&Followers>| {
                     f.map_or((0.0, 0.0), |f| {
@@ -1414,8 +1606,9 @@ impl Voice {
                         continue;
                     }
                     let (given, alone) = (path.given + with.ln(), path.alone + without.ln());
+                    let taught = self.told(b, next.token);
                     if next.token == STOP {
-                        let worth = self.worth(given + path.whole, alone, n - 1);
+                        let worth = self.worth(given + path.whole + taught, alone, n - 1);
                         done.push((worth + tells(&path.tokens), path.tokens[2..].to_vec()));
                         continue;
                     }
@@ -1429,7 +1622,7 @@ impl Voice {
                     {
                         continue;
                     }
-                    ways.push((given, alone, kinds, next.token));
+                    ways.push((given + taught, alone, kinds, next.token));
                 }
                 ways.sort_by(|x, y| y.0.total_cmp(&x.0).then_with(|| x.3.cmp(&y.3)));
                 ways.truncate(ATTENDED);
@@ -1592,6 +1785,7 @@ mod tests {
                 v,
                 ..Vadugwi::NEUTRAL
             },
+            earlier: None,
             pull: &HashMap::new(),
             own_name: Some("Clanker"),
             names: &Names::new(),
@@ -1614,7 +1808,7 @@ mod tests {
             ("Look at this", "Where is it?"),
         ] {
             for _ in 0..8 {
-                voice.reply(before, Vadugwi::NEUTRAL, text, &names);
+                voice.reply(None, before, Vadugwi::NEUTRAL, text, &names);
             }
         }
         let asks = |text: &str| voice.asks(&parse(text)[0].0);
@@ -1651,14 +1845,22 @@ mod tests {
         };
         for name in ["Ashley", "Tom", "Priya", "Lee", "Omar", "Ines", "Kofi"] {
             voice.reply(
+                None,
                 &format!("My name is {name}."),
                 at(128),
                 &format!("Nice to meet you, {name}!"),
                 &names,
             );
-            voice.reply("How are you?", at(128), "I'm well, thanks!", &names);
-            voice.reply("My dog ran off", at(60), "I'm sorry to hear that.", &names);
+            voice.reply(None, "How are you?", at(128), "I'm well, thanks!", &names);
             voice.reply(
+                None,
+                "My dog ran off",
+                at(60),
+                "I'm sorry to hear that.",
+                &names,
+            );
+            voice.reply(
+                None,
                 "My dog came home",
                 at(200),
                 "I'm glad to hear that!",
@@ -1691,7 +1893,7 @@ mod tests {
                     format!("Do you have any {thing} and some {other} for the shop?"),
                     "Who said that you have to go?".to_owned(),
                 ] {
-                    voice.reply("Come in", Vadugwi::NEUTRAL, &text, &names);
+                    voice.reply(None, "Come in", Vadugwi::NEUTRAL, &text, &names);
                 }
             }
         }
@@ -1724,7 +1926,7 @@ mod tests {
         voice.fade(2);
         let mut packed = Pack::default();
         voice.pack(&mut packed);
-        let again = Voice::unpack(&mut Unpack(&packed.0), true, true).unwrap();
+        let again = Voice::unpack(&mut Unpack(&packed.0), 7).unwrap();
         let mut joined = Voice::default();
         joined.absorb(&again);
         let text = "Do you have any rope and some tea for the shop?";
