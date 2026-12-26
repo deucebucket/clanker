@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<title>About Clanker</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #101418; --panel: #161B21; --line: #2A323C; --text: #D9E0E8; --dim: #97A4B4;
+  --signal: #F2A33A; --you: #5AA9E6; --land: #58C4A0; --rest: #4A5665;
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16.5px/1.6 var(--font); -webkit-text-size-adjust: 100%; }
+a { color: var(--you); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 15px; }
+.bar b { font-weight: 600; } .bar a { padding: 5px 0; }
+main { max-width: 700px; margin: 0 auto; padding: 36px 20px calc(72px + env(safe-area-inset-bottom)); }
+h1 { font-size: 32px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; margin: 0 0 14px; text-wrap: balance; }
+h2 { font-size: 21px; line-height: 1.3; font-weight: 600; margin: 48px 0 10px; }
+p { margin: 0 0 14px; } .lead { font-size: 18.5px; }
+ol, ul { margin: 0 0 14px; padding-left: 22px; } li { margin-bottom: 8px; }
+.note { color: var(--dim); font-size: 14.5px; }
+.num { font-variant-numeric: tabular-nums; }
+.scale { display: flex; gap: 2px; height: 34px; margin: 18px 0 10px; }
+.scale i { display: block; min-width: 3px; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: 15.5px; }
+td, th { text-align: left; font-weight: 400; padding: 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+td:last-child { text-align: right; white-space: nowrap; padding-left: 18px; font-weight: 500; }
+tr.sum th, tr.sum td { font-weight: 600; }
+th small { display: block; color: var(--dim); font-size: 13.5px; line-height: 1.45; }
+th i { display: inline-block; width: 10px; height: 10px; margin-right: 8px; }
+dl { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 6px 14px; margin: 0 0 14px; }
+dt { font-weight: 600; } dd { margin: 0; color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="bar"><b>About Clanker</b><a href="/">Back to the chat</a></div>
+<main>
+  <h1>Clanker talks back without an AI model</h1>
+  <p class="lead">When you say something, no language model or neural network runs, here or anywhere else. Clanker counts which words go together and does arithmetic on how they feel. Every step can be written out and checked.</p>
+  <p>That also makes it small, cheap to run, and often wrong. This page says what it is, what it costs, and what it keeps.</p>
+
+  <h2>How big it is</h2>
+  <p id="bigness">Reading the sizes from the server.</p>
+  <div class="scale" id="scale" aria-hidden="true"></div>
+  <table class="num" id="sizes"></table>
+  <p class="note" id="under"></p>
+
+  <h2>What it costs to run</h2>
+  <p id="costline">Reading the averages from the server.</p>
+  <table class="num" id="costs"></table>
+  <p class="note">These are measured by the server, not estimated, and start again whenever it restarts. A percentage is a share of all the processor cores in the computer.</p>
+
+  <h2>What happens when you say something</h2>
+  <ol>
+    <li><b>It reads the feeling.</b> Each word pushes seven scales up or down, and patterns such as "not" or "but" change the push.</li>
+    <li><b>Your words wake others.</b> Words it has often met alongside yours come to mind, the strongest first.</li>
+    <li><b>It builds several replies.</b> They are put together one word at a time, from which words tend to follow which and which tend to answer yours.</li>
+    <li><b>It reads its own replies.</b> Each one is scored on how well its words answer you, how well its feeling suits yours, and where it would leave you.</li>
+    <li><b>It says the best one and learns.</b> What you said shifts the weights between words, for everyone who talks to it afterwards.</li>
+  </ol>
+
+  <h2>The seven scales</h2>
+  <p>Every word, remark and reply gets a place on each scale, from 0 to 255. The middle is 128, except urgency, which rests at 0. Together they are called VADUGWI.</p>
+  <dl>
+    <dt>Valence</dt><dd>bad to good</dd>
+    <dt>Arousal</dt><dd>calm to worked up</dd>
+    <dt>Dominance</dt><dd>helpless to in control</dd>
+    <dt>Urgency</dt><dd>no hurry to right now</dd>
+    <dt>Gravity</dt><dd>light to serious</dd>
+    <dt>Self-worth</dt><dd>how the speaker seems to rate themselves</dd>
+    <dt>Intent</dt><dd>what the speaker seems to be trying to do to the other person</dd>
+  </dl>
+
+  <h2>What it learned from</h2>
+  <ul>
+    <li>About 47,000 short conversations from two public collections, SODA and PersonaChat. PersonaChat was written by people. <b>Most of the conversations are from SODA, and those were written by an AI language model.</b> Clanker counted their words. It does not contain or call that model.</li>
+    <li>Five novels: Pride and Prejudice, Great Expectations, A Tale of Two Cities, Heart of Darkness and Frankenstein.</li>
+    <li>A list of about 4,500 words whose feelings were set by hand.</li>
+    <li>Everyone who has talked to it here.</li>
+  </ul>
+  <p>The texts are not inside it. They were read, turned into counts, and left out. An AI model has also been used as an outside judge, to compare versions of Clanker while it was being built.</p>
+
+  <h2>What it keeps about you</h2>
+  <ul>
+    <li><b>Words, not sentences.</b> The mind keeps words, how often they met, and how they felt.</li>
+    <li><b>The name you type</b>, with a random key your browser makes. That is how it knows you next time. Another browser is another person to it.</li>
+    <li><b>Which words you used, and facts you state plainly</b>, such as a sister's name.</li>
+  </ul>
+  <p><b>Chats are also logged, outside the mind.</b> What you type, the name you use and what Clanker answers are written down with the time, so the person who runs this can check how it behaves. The log is not public, Clanker never learns from it, and each day of it is deleted after 90 days. A few exchanges are kept longer: the ones marked good or bad by that person, to teach Clanker better answers.</p>
+  <p>Your name and key are saved in this browser, so clearing its site data makes you a stranger. It does not erase what Clanker learned. There is one mind for everyone, and your words can turn up in what it says to someone else, so <b>type nothing private</b>.</p>
+
+  <h2>What it cannot do</h2>
+  <ul>
+    <li>It does not know facts about the world. Ask who the president is and it may just answer with the word "president".</li>
+    <li>It does not understand you the way a person does. It can answer bad news cheerfully, and it can say something that makes no sense.</li>
+    <li>It is an experiment, not advice or support. If you are in trouble, please talk to a person.</li>
+  </ul>
+  <p>The code is public: <a href="https://github.com/deucebucket/clanker">github.com/deucebucket/clanker</a>.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
+const size = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e8 ? Math.round(n / 1e6) + " MB" : (n / 1e6).toFixed(1) + " MB";
+const secs = s => s.toFixed(2) + " s";
+const share = s => (s * 100).toFixed(s < .001 ? 3 : s < .1 ? 1 : 0) + "%";
+const span = s => { const [n, unit] = s < 5400 ? [Math.max(1, Math.round(s / 60)), "minute"] : s < 172800 ? [Math.round(s / 3600), "hour"] : [Math.round(s / 86400), "day"]; return `${n} ${unit}${n === 1 ? "" : "s"}`; };
+function row(table, name, note, value, color, sum) {
+  const tr = el("tr"), th = el("th"); th.scope = "row"; if (sum) tr.className = "sum";
+  if (color) { const i = el("i"); i.style.background = color; th.append(i); }
+  th.append(name); if (note) th.append(el("small", note));
+  tr.append(th, el("td", value)); table.append(tr);
+}
+fetch("/facts").then(r => { if (!r.ok) throw 0; return r.json(); }).then(f => {
+  const parts = [["Its words and weights", `${f.words.toLocaleString()} words and everything that ties them together`, f.weights, "var(--signal)"], ["The program", "hears, remembers, writes and serves this page", f.program, "var(--you)"], ["The feeling engine", "scores text on the seven scales", f.engine, "var(--land)"]];
+  const all = parts.reduce((n, p) => n + p[2], 0);
+  $("bigness").textContent = `All of Clanker is ${size(all)}. Nearly all of it is what it has learned.`;
+  for (const [name, note, n, color] of parts) { const i = el("i"); i.style.flex = `${n} 1 0`; i.style.background = color; $("scale").append(i); row($("sizes"), name, note, size(n), color); }
+  row($("sizes"), "Clanker, complete", "", size(all), null, true);
+  if (f.installed) { row($("sizes"), "Installed on the server", "with the Linux and Python files it runs on", size(f.installed)); }
+  $("costline").textContent = f.replies ? `Averaged over the ${f.replies.toLocaleString()} ${f.replies === 1 ? "reply" : "replies"} since it last started, ${span(f.up)} ago.` : `It started ${span(f.up)} ago and has not answered anyone since, so there is no average reply yet.`;
+  const c = $("costs");
+  if (f.replies) { row(c, "Processor time for a reply", "", secs(f.processor)); row(c, "Time to think of a reply", "", secs(f.took)); row(c, "Processor in use while thinking", `of ${f.cores} cores`, share(f.processor / f.took / f.cores)); }
+  if (f.busy != null) row(c, "Processor in use overall", "waiting included", share(f.busy / f.up / f.cores));
+  row(c, "Memory in use now", `of ${size(f.all_memory)}`, size(f.memory));
+  row(c, "Version", `taught ${f.taught}`, f.version);
+  row(c, "Graphics processor", "", f.graphics ? "in use" : "not used");
+}).catch(() => { $("bigness").textContent = $("costline").textContent = "The server did not answer, so the numbers cannot be shown. Reload to try again."; });
+</script>
+</body>
+</html>

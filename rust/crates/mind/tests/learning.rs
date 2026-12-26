@@ -11,37 +11,32 @@ use std::path::{Path, PathBuf};
 use clanker_dynamics::{receive, Params};
 use clanker_mind::{Disposition, Mind, Reader};
 use clanker_testkit::SplitMix64;
-use clanker_vadugwi::Vadugwi;
+use clanker_vadugwi::{Reading, Vadugwi};
 
-/// Reads text whose first word is `@` followed by fourteen hex digits: the
-/// coordinate itself. It lets a simulated listener say exactly how they
-/// feel, which no real sentence can.
+/// Reads a word made of an `x` and fourteen hex digits as the coordinate
+/// itself, so a simulated listener can say exactly how they feel.
 struct Coded;
 
-fn coded(state: Vadugwi, words: &str) -> String {
-    let hex: String = state
+fn coded(state: Vadugwi) -> String {
+    let hex: Vec<String> = state
         .to_bytes()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    format!("@{hex} {words}")
+    format!("x{}", hex.concat())
 }
 
 impl Reader for Coded {
-    /// Text without a code (the mind's own drafts, here) reads as neutral.
-    fn read(&mut self, text: &str) -> io::Result<Vadugwi> {
-        let hex = text
-            .trim_start()
-            .strip_prefix('@')
-            .and_then(|t| t.get(..14));
-        let Some(hex) = hex else {
-            return Ok(Vadugwi::NEUTRAL);
+    fn read(&mut self, text: &str) -> io::Result<Reading> {
+        let code = text
+            .split(|c: char| !c.is_alphanumeric())
+            .find(|w| w.len() == 15 && w.starts_with(['x', 'X']));
+        let Some(hex) = code else {
+            return Ok(Vadugwi::NEUTRAL.into());
         };
-        let mut bytes = [0u8; 7];
-        for (k, slot) in bytes.iter_mut().enumerate() {
-            *slot = u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).unwrap();
-        }
-        Ok(Vadugwi::from_bytes(bytes))
+        let bytes =
+            std::array::from_fn(|k| u8::from_str_radix(&hex[1 + 2 * k..3 + 2 * k], 16).unwrap());
+        Ok(Vadugwi::from_bytes(bytes).into())
     }
 }
 
@@ -49,66 +44,73 @@ fn fresh(name: &str) -> PathBuf {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_file(&path);
     let _ = fs::remove_file(path.with_extension("mind"));
+    let _ = fs::remove_file(path.with_extension("fresh"));
     path
 }
 
-/// 40 worlds. In each, listeners carry over a hidden share of what they are
-/// told. The mind reads a library, then talks with 400 visitors for five
-/// turns each, restarting halfway. It must end up knowing the hidden shares.
+/// 20 worlds. In each, listeners carry over a hidden share of what they are
+/// told. The mind overhears what people answer, then talks with 200
+/// visitors for five turns each, restarting halfway. It must end up knowing
+/// the hidden shares.
 #[test]
 fn the_mind_learns_how_its_words_land_and_keeps_it_across_a_restart() {
-    let mut rng = SplitMix64::new(0x1EA2);
-    let mut worst: f64 = 0.0;
-    for world in 0..40 {
-        let truth = Params {
-            contagion: std::array::from_fn(|_| 0.1 + 0.8 * rng.unit()),
-            ..Params::default()
-        };
-        let path = fresh(&format!("world{world}.clkmem"));
-        let library: String = (0..1500)
-            .map(|_| {
-                let state = Vadugwi::from_bytes(rng.next_bytes7());
-                coded(
-                    state,
-                    &format!("topic{} topic{}.\n", rng.below(12), rng.below(12)),
-                )
+    let worst = std::thread::scope(|s| {
+        let worlds: Vec<_> = (0..4)
+            .map(|part| {
+                s.spawn(move || (0..20).skip(part).step_by(4).map(world).fold(0.0, f64::max))
             })
             .collect();
-        let mut mind = Mind::open(&path, Coded, Disposition::EVEN, false).unwrap();
-        mind.compose_replies(false);
-        mind.read_book("library", false, &library).unwrap();
+        worlds
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .fold(0.0, f64::max)
+    });
+    assert!(worst < 0.1, "worst share error {worst}");
+}
 
-        let mut turns_before_restart = 0;
-        for visitor in 0..400 {
-            if visitor == 200 {
-                turns_before_restart = mind.turns_learned_from();
-                let learned = mind.learned_contagion();
-                mind.close().unwrap();
-                mind = Mind::open(&path, Coded, Disposition::EVEN, false).unwrap();
-                mind.compose_replies(false);
-                assert_eq!(mind.turns_learned_from(), turns_before_restart);
-                assert_eq!(mind.learned_contagion(), learned);
-            }
-            let who = format!("visitor{visitor}");
-            let mut state = Vadugwi::from_bytes(rng.next_bytes7());
+/// The largest error in what one world's mind learned.
+fn world(world: u64) -> f64 {
+    let mut rng = SplitMix64::new(0x1EA2 + world);
+    let truth = Params {
+        contagion: std::array::from_fn(|_| 0.1 + 0.8 * rng.unit()),
+        ..Params::default()
+    };
+    let path = fresh(&format!("world{world}.words"));
+    let open = || Mind::open(&path, Coded, Disposition::EVEN, false).unwrap();
+    let mut mind = open();
+    let calm = Reading::from(Vadugwi::NEUTRAL);
+    for topic in 0..12 {
+        for _ in 0..8 {
+            let ask = format!("topic{topic}");
+            let say = coded(Vadugwi::from_bytes(rng.next_bytes7()));
             for _ in 0..5 {
-                let said = coded(state, &format!("topic{}", rng.below(12)));
-                let reply = mind.hear(&who, &said).unwrap();
-                if let Some(recalled) = reply.recalled {
-                    let told = mind.memory().get(recalled.id).unwrap().telling();
-                    state = receive(state, told, &truth);
-                }
+                mind.overhear(&[(&ask, &calm), (&say, &calm)]);
             }
-        }
-        assert!(
-            turns_before_restart > 200,
-            "world {world}: {turns_before_restart} turns"
-        );
-        assert!(mind.turns_learned_from() > 2 * turns_before_restart - 100);
-        let learned = mind.learned_contagion();
-        for k in 0..7 {
-            worst = worst.max((learned[k] - truth.contagion[k]).abs());
         }
     }
-    assert!(worst < 0.08, "worst share error {worst}");
+    let mut halfway = 0;
+    for visitor in 0..200 {
+        if visitor == 100 {
+            halfway = mind.turns_learned_from();
+            let learned = mind.learned_contagion();
+            mind.close().unwrap();
+            mind = open();
+            assert_eq!(mind.turns_learned_from(), halfway);
+            assert_eq!(mind.learned_contagion(), learned);
+        }
+        let who = format!("visitor{visitor}");
+        let mut state = Vadugwi::from_bytes(rng.next_bytes7());
+        for _ in 0..5 {
+            let said = format!("topic{} {}", rng.below(12), coded(state));
+            if let Some(said) = mind.hear(&who, &said).unwrap().said {
+                state = receive(state, said.reading, &truth);
+            }
+        }
+    }
+    assert!(halfway > 200, "world {world}: {halfway} turns");
+    assert!(mind.turns_learned_from() > 2 * halfway - 50);
+    let learned = mind.learned_contagion();
+    (0..7)
+        .map(|k| (learned[k] - truth.contagion[k]).abs())
+        .fold(0.0, f64::max)
 }

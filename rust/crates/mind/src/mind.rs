@@ -3,11 +3,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use clanker_dynamics::{express, receive, solve, ContagionEstimator, Params, Reach};
-use clanker_memory::{Cue, Episode, EpisodeId, MemoryStore, OpenError, Origin, Recalled};
-use clanker_vadugwi::{Raw, Vadugwi};
+use clanker_memory::{Cue, Fluency, MemoryStore, OpenError, Recalled};
+use clanker_vadugwi::{Raw, Reading, Vadugwi};
 
 use crate::saved::{self, Person, Saved};
-use crate::{Disposition, Reader};
+use crate::{read_all, Disposition, Reader};
 
 /// How much squared drive the default contagion shares are worth before
 /// observed turns outweigh them.
@@ -15,20 +15,36 @@ const PRIOR_WEIGHT: f64 = 20_000.0;
 /// Share of the way back to its baseline the mind's mood drifts before each
 /// thing it hears: without it a temperament would only be a rate, not a place.
 const REST: f64 = 0.2;
-/// How many of the latest tellings are not repeated.
+/// How many of its latest replies are not repeated.
 const NO_REPEAT: usize = 4;
-/// How many passages later a passage's ending is taken from, when reading.
-const ARC: usize = 3;
-
-/// Candidates composed and read before one is chosen.
-const DRAFTS: usize = 12;
+/// Replies put together and read before one is chosen.
+const DRAFTS: usize = 24;
+/// How much it counts that the whole of a draft answers what was said.
+const ANSWERS: f64 = 1.0;
+/// How much it counts that a draft holds together at its weakest join.
+const HOLDS: f64 = 0.2;
+/// How much it still counts, among finished drafts, how likely a draft was to
+/// be put together.
+const FIT: f64 = 0.0;
+/// How much it counts that a draft feels the way people usually answer.
+const SUITS: f64 = 0.1;
+/// How much it counts that a draft leaves someone who is off level nearer the
+/// aim, per hundred points nearer. In 143,857 three-turn runs of real
+/// conversation people were better after a warmer reply. On 2,000 remarks the
+/// words with both of these pick the real reply out of ten 51% of the time,
+/// against 52% by words alone: the price of steering.
+const STEER: f64 = 0.3;
+/// How far off level, in points, counts as needing all the help there is.
+const NEED: f64 = 100.0;
+/// Words brought to mind for a reply.
+const IN_MIND: usize = 12;
 /// Intent is left out when asking how close a listener is to baseline.
 const FEELING: Raw = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0];
 
-/// A sentence the mind put together itself.
+/// A reply the mind put together, and what it expects of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Composed {
-    /// The sentence.
+    /// The reply.
     pub text: String,
     /// How it reads.
     pub reading: Vadugwi,
@@ -37,44 +53,61 @@ pub struct Composed {
     /// Fraction of the listener's distance to baseline it is predicted to
     /// close.
     pub progress: f64,
+    /// How much nearer the aim it leaves the listener, in hundreds of
+    /// points, if it carries over halfway. Someone at level needs no moving,
+    /// so this counts in proportion to how far off level they are.
+    pub steers: f64,
+    /// How well its words follow one another and answer what was said.
+    pub fit: f64,
+    /// How well its feeling suits the feeling of what was said, going by how
+    /// people answer each other.
+    pub suits: f64,
+    /// How well the whole of it answers what was said, by its words.
+    pub answers: f64,
+    /// How well it holds together, by the least likely join in it.
+    pub holds: f64,
+}
+
+impl Composed {
+    /// What the mind chooses by: how the whole of it answers, how its
+    /// feeling suits, and where it leaves the listener.
+    pub fn worth(&self) -> f64 {
+        ANSWERS * self.answers
+            + HOLDS * self.holds
+            + SUITS * self.suits
+            + STEER * self.steers
+            + FIT * self.fit
+    }
 }
 
 /// What the mind made of one thing said to it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply {
-    /// What it says back: a memory, word for word. `None` when nothing it
-    /// remembers both fits the context and would help.
-    pub text: Option<String>,
-    /// The memory behind `text`, with the reasons it was chosen.
-    pub recalled: Option<Recalled>,
-    /// Where that memory came from.
-    pub origin: Option<Origin>,
-    /// A new sentence built from the words it knows, steered toward the
-    /// reading that would best move the speaker to baseline and chosen from
-    /// several drafts by where each is predicted to land them. `None` when
-    /// no draft would help.
-    pub composed: Option<Composed>,
-    /// Every draft that was composed and read, in the order composed.
+    /// What it says back. `None` when it has learned no way to answer.
+    pub said: Option<Composed>,
+    /// The thing it was asked for, when `said` fills the place a question
+    /// left open with something the mind knows.
+    pub filled: Option<String>,
+    /// Every reply it considered, in the order composed.
     pub drafts: Vec<Composed>,
-    /// The reading the ideal reply would have. `None` when drafting is off.
+    /// The words that came to mind, strongest first.
+    pub recalled: Vec<Recalled>,
+    /// The reading the ideal reply would have. `None` when composing is off.
     pub wanted: Option<Vadugwi>,
-    /// The reading of what was said.
-    pub heard: Vadugwi,
+    /// What was made of the remark: its feeling, and each word's class.
+    pub heard: Reading,
     /// The speaker's tracked state after saying it.
     pub speaker: Vadugwi,
     /// The mind's own state after hearing it.
     pub own: Vadugwi,
 }
 
-struct Unsettled {
-    /// What they said, waiting to learn how it turned out.
+/// The last exchange with someone: held while they talk, never written.
+struct Last {
+    /// What they said.
     text: String,
-    /// How it read.
-    felt: Vadugwi,
-    /// Their state before they said it.
-    before: Vadugwi,
-    /// What the mind told them in answer, if anything.
-    told: Option<Vadugwi>,
+    /// What the mind answered, and how that read.
+    told: Option<(String, Vadugwi)>,
 }
 
 /// A mind with a memory, a temperament and a growing sense of how its words
@@ -92,12 +125,17 @@ pub struct Mind<R: Reader> {
     estimator: ContagionEstimator,
     own: Vadugwi,
     people: BTreeMap<String, Person>,
-    unsettled: BTreeMap<String, Unsettled>,
-    recent: VecDeque<EpisodeId>,
+    last: BTreeMap<String, Last>,
+    recent: VecDeque<String>,
     composing: bool,
 }
 
 impl<R: Reader> Mind<R> {
+    /// What reads sentences for this mind.
+    pub fn reader(&self) -> &R {
+        &self.reader
+    }
+
     /// Open the mind whose memories live at `store_path`, creating it if
     /// absent. Its mood, the people it knows and what it has learned are
     /// kept beside the store in a file with the extension `mind`.
@@ -129,7 +167,7 @@ impl<R: Reader> Mind<R> {
             estimator: saved.estimator,
             own: saved.own,
             people: saved.people,
-            unsettled: BTreeMap::new(),
+            last: BTreeMap::new(),
             recent: VecDeque::new(),
             composing: true,
         };
@@ -137,11 +175,20 @@ impl<R: Reader> Mind<R> {
         Ok(mind)
     }
 
-    /// Whether it drafts sentences of its own as well as recalling memories
-    /// (on by default). Drafting reads every draft, so it is the slow part
-    /// of a turn.
+    /// Whether it answers (on by default). Reading every draft is the slow
+    /// part of a turn, so listening alone is much faster.
     pub fn compose_replies(&mut self, on: bool) {
         self.composing = on;
+    }
+
+    /// Know something about itself from the start: its name, say.
+    pub fn know_self(&mut self, thing: &str, value: &str) -> io::Result<()> {
+        self.store.know_self(thing, value)
+    }
+
+    /// Change how its voice weighs what it has counted.
+    pub fn set_fluency(&mut self, fluency: Fluency) {
+        self.store.set_fluency(fluency);
     }
 
     /// Its temperament.
@@ -149,7 +196,7 @@ impl<R: Reader> Mind<R> {
         self.disposition
     }
 
-    /// The memories.
+    /// The words it holds.
     pub fn memory(&self) -> &MemoryStore {
         &self.store
     }
@@ -177,120 +224,106 @@ impl<R: Reader> Mind<R> {
 
     /// `who` said `text`.
     ///
-    /// The mind reads it, updates its picture of the speaker and its own
-    /// mood, settles what it now knows about their previous remark (how it
-    /// turned out, and how the mind's answer landed), and answers.
+    /// The mind reads it, learns how its last answer landed, works out what
+    /// is being asked, puts replies together from the words it has weights
+    /// for, and says the one that hangs together and whose feeling best
+    /// suits the feeling of the remark. Then it learns from the remark
+    /// and lets it go.
     pub fn hear(&mut self, who: &str, text: &str) -> io::Result<Reply> {
         let heard = self.reader.read(text)?;
         let known = self.people.get(who).copied();
         let before = known.map_or(Vadugwi::NEUTRAL, |p| p.state);
-        let speaker = express(before, heard, &self.listener_params);
+        let speaker = express(before, heard.felt, &self.listener_params);
+        let last = self.last.remove(who);
 
-        if let Some(last) = self.unsettled.remove(who) {
-            if let (Some(told), Some(prior)) = (last.told, known) {
-                // Raw readings on both sides: the smoothed state lags, and a
-                // lagging observation would teach the mind that its words
-                // barely matter.
-                self.estimator
-                    .observe(prior.last_heard, told, heard, &Params::default());
-                self.relearn();
-            }
-            self.store.remember(Episode {
-                text: last.text,
-                felt: last.felt,
-                before: last.before,
-                after: speaker,
-                origin: Origin::Told(who.to_owned()),
-            })?;
+        if let (Some((_, told)), Some(prior)) = (last.as_ref().and_then(|l| l.told.as_ref()), known)
+        {
+            // Raw readings on both sides: the smoothed state lags, and a
+            // lagging observation would teach the mind that its words
+            // barely matter.
+            self.estimator
+                .observe(prior.last_heard, *told, heard.felt, &Params::default());
+            self.relearn();
         }
-
-        self.own = receive(self.rested(), heard, &self.own_params);
+        self.own = receive(self.rested(), heard.felt, &self.own_params);
         self.people.insert(
             who.to_owned(),
             Person {
                 state: speaker,
-                last_heard: heard,
+                last_heard: heard.felt,
             },
         );
 
-        let target = self.disposition.baseline;
+        let target = self.aim(speaker);
         let cue = Cue {
             text,
+            felt: heard.felt,
             state: speaker,
             target,
         };
-        let recalled = self
-            .store
-            .recall_for(who, &cue, NO_REPEAT + 8, &self.listener_params)
-            .into_iter()
-            .find(|r| r.progress > 0.0 && !self.recent.contains(&r.id));
-
-        // The exact solve is the costly step of a turn, so it runs only when
-        // a reply is going to be drafted toward it.
-        let wanted = self.composing.then(|| {
-            solve(
+        let recalled = self.store.recall(who, &cue, IN_MIND, &self.listener_params);
+        let mut drafts = Vec::new();
+        let mut filled = None;
+        let mut wanted = None;
+        if self.composing {
+            let best = solve(
                 speaker,
                 target,
                 &FEELING,
                 &Reach::ENGINE,
                 &self.listener_params,
-            )
-            .message
-        });
-        let apart = speaker.distance_sq(target, &FEELING).sqrt();
-        let mut drafts = Vec::new();
-        let candidates = match wanted {
-            Some(wanted) => self.store.compose(who, &cue, wanted, DRAFTS),
-            None => Vec::new(),
-        };
-        for text in candidates {
-            let reading = self.reader.read(&text)?;
-            let predicted = receive(speaker, reading, &self.listener_params);
-            let progress = if apart > 0.0 {
-                1.0 - predicted.distance_sq(target, &FEELING).sqrt() / apart
+            );
+            wanted = Some(best.message);
+            // Something asked for and known is the answer, however it lands.
+            if let Some(answer) = self.store.fill(who, text) {
+                drafts.push(self.draft(speaker, heard.felt, 0.0, answer.text)?);
+                filled = Some(answer.thing);
             } else {
-                0.0
-            };
-            drafts.push(Composed {
-                text,
-                reading,
-                predicted,
-                progress,
-            });
+                for (fit, text) in self.store.speak(&cue, &recalled, DRAFTS) {
+                    let answers = self.store.answering(&cue, &text);
+                    let holds = self.store.holds(&cue, &text);
+                    let draft = self.draft(speaker, heard.felt, fit, text)?;
+                    drafts.push(Composed {
+                        answers,
+                        holds,
+                        ..draft
+                    });
+                }
+            }
         }
-        let composed = drafts
+        let said = drafts
             .iter()
-            .filter(|d| d.progress > 0.0)
-            .max_by(|a, b| a.progress.total_cmp(&b.progress))
+            .filter(|d| filled.is_some() || !self.recent.contains(&d.text))
+            .max_by(|a, b| a.worth().total_cmp(&b.worth()))
             .cloned();
-
-        let chosen = recalled
-            .as_ref()
-            .and_then(|r| self.store.get(r.id))
-            .cloned();
-        if let Some(r) = &recalled {
-            self.recent.push_back(r.id);
+        if let Some(said) = &said {
+            self.recent.push_back(said.text.clone());
             if self.recent.len() > NO_REPEAT {
                 self.recent.pop_front();
             }
         }
-        self.unsettled.insert(
+
+        let answering = last
+            .as_ref()
+            .and_then(|l| l.told.as_ref())
+            .map(|(said, read)| (said.as_str(), *read));
+        let earlier = last.as_ref().map(|l| l.text.as_str());
+        self.store
+            .hear(who, earlier, answering, text, &heard, speaker)?;
+        self.last.insert(
             who.to_owned(),
-            Unsettled {
+            Last {
                 text: text.to_owned(),
-                felt: heard,
-                before,
-                told: chosen.as_ref().map(Episode::telling),
+                told: said.as_ref().map(|s| (s.text.clone(), s.reading)),
             },
         );
         self.save()?;
 
         Ok(Reply {
-            text: chosen.as_ref().map(|e| e.text.clone()),
-            origin: chosen.map(|e| e.origin),
-            recalled,
-            composed,
+            said,
+            filled,
             drafts,
+            recalled,
             wanted,
             heard,
             speaker,
@@ -298,59 +331,124 @@ impl<R: Reader> Mind<R> {
         })
     }
 
-    /// Read a book. Each whole sentence becomes a memory marked as read, fiction
-    /// or not, whose beginning is the mood of the story so far and whose
-    /// ending is the mood a few passages on. Returns the number kept.
-    ///
-    /// Reading moves the mind's own mood only as a listener to the story;
-    /// nothing in it is stored as having happened.
-    pub fn read_book(&mut self, title: &str, fiction: bool, text: &str) -> io::Result<usize> {
-        let passages = clanker_memory::passages(text);
-        let mut moods = Vec::with_capacity(passages.len() + 1);
-        moods.push(Vadugwi::NEUTRAL);
-        let mut readings = Vec::with_capacity(passages.len());
-        for passage in &passages {
-            let read = self.reader.read(passage)?;
-            readings.push(read);
-            moods.push(express(*moods.last().unwrap(), read, &Params::default()));
-            self.own = receive(self.rested(), read, &self.own_params);
+    /// Where a reply should leave someone: at the mind's own baseline, but
+    /// never less glad, able or worthy than they already are.
+    fn aim(&self, listener: Vadugwi) -> Vadugwi {
+        let home = self.disposition.baseline;
+        Vadugwi {
+            v: home.v.max(listener.v),
+            d: home.d.max(listener.d),
+            w: home.w.max(listener.w),
+            ..home
         }
-        let origin = |title: &str| {
-            if fiction {
-                Origin::ReadAsFiction(title.to_owned())
-            } else {
-                Origin::ReadAsFact(title.to_owned())
-            }
-        };
-        let episodes: Vec<Episode> = passages
-            .iter()
-            .enumerate()
-            .map(|(n, passage)| Episode {
-                text: passage.clone(),
-                felt: readings[n],
-                before: moods[n],
-                after: moods[(n + 1 + ARC).min(passages.len())],
-                origin: origin(title),
-            })
-            .collect();
-        let (_, kept) = self.store.remember_all(episodes)?;
-        self.save()?;
-        Ok(kept)
     }
 
-    /// Settle every open remark as it stands and flush everything.
-    pub fn close(mut self) -> io::Result<()> {
-        for (who, last) in std::mem::take(&mut self.unsettled) {
-            let after = self.people.get(&who).map_or(last.before, |p| p.state);
-            self.store.remember(Episode {
-                text: last.text,
-                felt: last.felt,
-                before: last.before,
-                after,
-                origin: Origin::Told(who),
-            })?;
+    fn draft(
+        &mut self,
+        listener: Vadugwi,
+        heard: Vadugwi,
+        fit: f64,
+        text: String,
+    ) -> io::Result<Composed> {
+        let target = self.aim(listener);
+        let aim = self.aim(heard).to_raw();
+        let reading = self.reader.read(&text)?.felt;
+        let predicted = receive(listener, reading, &self.listener_params);
+        let apart = listener.distance_sq(target, &FEELING).sqrt();
+        let progress = if apart > 0.0 {
+            1.0 - predicted.distance_sq(target, &FEELING).sqrt() / apart
+        } else {
+            0.0
+        };
+        // From what was just said, not the smoothed state, and halfway rather
+        // than by the learned shares, which swing widely in the first turns.
+        let from = heard.to_raw();
+        let to = reading.to_raw();
+        let off = |x: Raw| -> f64 {
+            let parts = (0..7).map(|k| FEELING[k] * (x[k] - aim[k]).powi(2));
+            parts.sum::<f64>().sqrt()
+        };
+        let halfway = std::array::from_fn(|k| (from[k] + to[k]) / 2.0);
+        let need = heard.distance_sq(Vadugwi::NEUTRAL, &FEELING).sqrt() / NEED;
+        let steers = need.min(1.0) * (off(from) - off(halfway)) / 100.0;
+        Ok(Composed {
+            text,
+            reading,
+            predicted,
+            progress,
+            steers,
+            fit,
+            suits: self.store.suits(heard, reading),
+            answers: 0.0,
+            holds: 0.0,
+        })
+    }
+
+    /// Read a book, and keep what it does to the weights. Returns how many
+    /// sentences went by. Reading moves the mind's own mood as a listener.
+    pub fn read_book(&mut self, text: &str) -> io::Result<usize> {
+        let sentences = clanker_memory::passages(text);
+        for sentence in &sentences {
+            let reading = self.reader.read(sentence)?;
+            self.own = receive(self.rested(), reading.felt, &self.own_params);
+            self.store.read(sentence, &reading);
         }
-        self.store.flush()?;
+        self.store.settle()?;
+        self.save()?;
+        Ok(sentences.len())
+    }
+
+    /// Listen to someone else's conversation, turn by turn with how each
+    /// read, and learn which words answer which. Call [`Mind::rest`] after
+    /// the last one.
+    pub fn overhear(&mut self, turns: &[(&str, &Reading)]) {
+        if let Some((text, reading)) = turns.first() {
+            self.store.read(text, reading);
+        }
+        for pair in turns.windows(2) {
+            let ((before, felt), (text, reading)) = (pair[0], pair[1]);
+            self.store.overhear((before, felt.felt), text, reading);
+        }
+    }
+
+    /// Listen to a file of conversations: one turn per line, a blank line
+    /// between them. Returns how many turns went by.
+    pub fn overhear_all(
+        &mut self,
+        repo_root: &Path,
+        talk: &str,
+        engines: usize,
+    ) -> io::Result<usize> {
+        let turns: Vec<&str> = talk.lines().filter(|l| !l.trim().is_empty()).collect();
+        let readings = read_all(repo_root, &turns, engines)?;
+        let mut at = turns.iter().copied().zip(&readings);
+        for conversation in talk.split("\n\n") {
+            let n = conversation
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .count();
+            let part: Vec<_> = at.by_ref().take(n).collect();
+            self.overhear(&part);
+        }
+        self.store.fade();
+        // Words can only be sorted once it is known how they are used, and
+        // which kinds follow which only once they are sorted.
+        self.store.sort();
+        turns.iter().for_each(|turn| self.store.shape(turn));
+        self.rest()?;
+        Ok(turns.len())
+    }
+
+    /// Let what was met only once fade, and settle the rest.
+    pub fn rest(&mut self) -> io::Result<()> {
+        self.store.fade();
+        self.store.settle()
+    }
+
+    /// Flush everything.
+    pub fn close(mut self) -> io::Result<()> {
+        self.store.flush_each_write(true);
+        self.store.settle()?;
         self.durable = true;
         self.save()
     }

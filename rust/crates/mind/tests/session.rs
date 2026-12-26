@@ -1,5 +1,5 @@
-//! The whole loop against the real sentence engine: hearing, remembering,
-//! answering from memory, temperament, reading, and surviving restarts.
+//! The whole loop against the real sentence engine: hearing, answering,
+//! temperament, reading, and surviving restarts.
 //!
 //! These tests start the Python V8 engine as a child process and feed it
 //! the open sentence pool and a public-domain novel from `datasets/`.
@@ -7,11 +7,12 @@
 // Axes are addressed by index throughout; indexed loops read plainest.
 #![allow(clippy::needless_range_loop)]
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use clanker_memory::Origin;
 use clanker_mind::{Disposition, EngineProcess, Mind};
+use clanker_testkit::SplitMix64;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -21,6 +22,7 @@ fn fresh(name: &str) -> PathBuf {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_file(&path);
     let _ = fs::remove_file(path.with_extension("mind"));
+    let _ = fs::remove_file(path.with_extension("fresh"));
     path
 }
 
@@ -63,141 +65,58 @@ fn pool() -> Vec<String> {
     out
 }
 
-/// Someone tells the mind about a failure and then how it worked out. After
-/// a restart, when they are low about something similar, the mind offers
-/// the part that worked out. Nobody else's memory is used to do it.
+/// Four people take turns through the whole open pool, with a restart after
+/// every 500th remark. The mind that was restarted and the one that was not
+/// hold the same words, the same picture of everyone, and say the same
+/// things.
 #[test]
-fn a_failure_that_worked_out_is_offered_back_after_a_restart() {
-    let path = fresh("statue.clkmem");
-    let split = "the wood statue i carved split down the middle and i thought it was ruined";
-    let mended = "i fixed the statue and it looks beautiful now, i am so happy";
-    let stove = "my wood stove finally works and the cabin is warm";
-
-    let mut mind = open(&path, Disposition::EVEN, true);
-    let first = mind.hear("sam", split).unwrap();
-    assert!(
-        first.heard.v < 110,
-        "the failure should read negative: {:?}",
-        first.heard
-    );
-    assert_eq!(first.text, None, "an empty mind has nothing to say");
-    let second = mind.hear("sam", mended).unwrap();
-    assert!(
-        second.heard.v > 140,
-        "the repair should read positive: {:?}",
-        second.heard
-    );
-    mind.hear("lee", stove).unwrap();
-    mind.close().unwrap();
-
-    let mut mind = open(&path, Disposition::EVEN, true);
-    assert_eq!(mind.memory().len(), 3);
-    assert_eq!(mind.memory().told_by("sam").len(), 2);
-    let tied: Vec<String> = mind
-        .memory()
-        .associates("wood", 20)
-        .into_iter()
-        .map(|(w, _)| w)
-        .collect();
-    assert!(
-        tied.contains(&"carved".to_owned()) && tied.contains(&"stove".to_owned()),
-        "{tied:?}"
-    );
-
-    // Sam is low about something similar, and says so more than once.
-    let mut offered = None;
-    for remark in [
-        "i wasted all that wood and the whole thing is ruined",
-        "i ruined the wood again and i feel like a failure",
-        "everything i make out of wood ends up ruined",
-    ] {
-        let low = mind.hear("sam", remark).unwrap();
-        assert!(low.speaker.v < 128);
-        assert_ne!(low.text.as_deref(), Some(stove), "that one is Lee's");
-        if low.text.as_deref() == Some(mended) {
-            offered = Some(low);
-            break;
-        }
-    }
-    let low = offered.expect("the repair was never offered");
-    assert_eq!(low.origin, Some(Origin::Told("sam".into())));
-    let recalled = low.recalled.unwrap();
-    assert!(recalled.progress > 0.0);
-    assert!(
-        recalled.predicted.v > low.speaker.v,
-        "telling it should lift them"
-    );
-
-    // Lee asks about wood too. Sam's statue is not Lee's to hear about.
-    let lee = mind
-        .hear("lee", "the wood pile got soaked and i feel useless")
-        .unwrap();
-    assert!(
-        lee.origin.is_none() || lee.origin == Some(Origin::Told("lee".into())),
-        "{lee:#?}"
-    );
-    assert_ne!(lee.text.as_deref(), Some(mended));
-    assert_ne!(lee.text.as_deref(), Some(split));
-}
-
-/// Four people take turns through the whole open pool. Everything each one
-/// said is kept under their name in order, the mind's picture of each of
-/// them and of itself survives a restart exactly, and it never tells one
-/// person what another said.
-#[test]
-fn four_people_and_fifteen_hundred_remarks_survive_a_restart() {
-    let path = fresh("crowd.clkmem");
+fn four_people_and_fifteen_hundred_remarks_survive_restarts() {
     let sentences = pool();
     let people = ["ana", "brian#1", "brian#2", "chidi"];
-    let mut said: Vec<Vec<&str>> = vec![Vec::new(); people.len()];
-
-    let mut mind = open(&path, Disposition::EVEN, false);
-    let (mut answered, mut lifted) = (0, 0);
-    for (n, sentence) in sentences.iter().enumerate() {
-        let who = n % people.len();
-        let reply = mind.hear(people[who], sentence).unwrap();
-        said[who].push(sentence);
-        if let Some(origin) = &reply.origin {
-            assert_eq!(*origin, Origin::Told(people[who].to_owned()), "turn {n}");
-            let recalled = reply.recalled.as_ref().unwrap();
-            assert!(recalled.progress > 0.0, "turn {n}");
-            answered += 1;
-            lifted += usize::from(recalled.predicted.v >= reply.speaker.v);
+    let paths = ["crowd.words", "crowd-restarted.words"].map(fresh);
+    let run = |path: &Path, restarts: bool| {
+        let mut mind = open(path, Disposition::EVEN, false);
+        let mut said = Vec::new();
+        for (n, sentence) in sentences.iter().enumerate() {
+            let reply = mind.hear(people[n % 4], sentence).unwrap();
+            // What was just said is held for the conversation only, so a
+            // restart may change the next few turns; the weights it may not.
+            if n + 20 > sentences.len() {
+                said.push(reply.said.map(|s| s.text));
+            }
+            if restarts && n % 500 == 499 && n + 100 < sentences.len() {
+                mind.close().unwrap();
+                mind = open(path, Disposition::EVEN, false);
+            }
         }
-    }
-    assert!(
-        answered >= 100,
-        "it only found something to say {answered} times"
-    );
-    assert!(
-        lifted * 10 >= answered * 7,
-        "{lifted} of {answered} answers lifted valence"
-    );
-    let own = mind.own();
-    let states: Vec<_> = people.iter().map(|p| mind.state_of(p).unwrap()).collect();
-    let learned = (mind.turns_learned_from(), mind.learned_contagion());
-    assert!(learned.0 > 0);
-    mind.close().unwrap();
-
-    let mind = open(&path, Disposition::EVEN, false);
-    assert_eq!(mind.memory().len(), sentences.len());
-    assert_eq!(mind.own(), own);
-    assert_eq!(
-        (mind.turns_learned_from(), mind.learned_contagion()),
-        learned
-    );
-    for (who, name) in people.iter().enumerate() {
-        assert_eq!(mind.state_of(name), Some(states[who]));
-        let kept: Vec<&str> = mind
-            .memory()
-            .told_by(name)
-            .into_iter()
-            .map(|id| mind.memory().get(id).unwrap().text.as_str())
+        let words: Vec<_> = ["wood", "love", "home", "work", "friend", "hate"]
+            .map(|w| mind.memory().entry(w).map(|e| (e.weight, e.feeling)))
+            .into();
+        let known: Vec<_> = people
+            .iter()
+            .map(|p| {
+                (
+                    mind.state_of(p),
+                    mind.memory().remarks_by(p),
+                    mind.memory().about(p, 5),
+                )
+            })
             .collect();
-        assert_eq!(kept, said[who], "{name}");
-        assert!(!mind.memory().about(name, 5).is_empty());
-    }
-    assert_eq!(mind.state_of("nobody"), None);
+        assert_eq!(mind.state_of("nobody"), None);
+        assert!(known.iter().all(|k| k.1 > 300 && !k.2.is_empty()));
+        assert!(said.iter().flatten().count() > 10, "{said:?}");
+        (mind.memory().len(), words, known.len(), mind.own())
+    };
+    let [whole, restarted] = std::thread::scope(|s| {
+        let (a, b) = (
+            s.spawn(|| run(&paths[0], false)),
+            s.spawn(|| run(&paths[1], true)),
+        );
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(whole.0, restarted.0);
+    assert_eq!(whole.1, restarted.1);
+    assert_eq!(whole.3, restarted.3);
 }
 
 /// Three minds hear the same fifteen hundred remarks. The one that sees the
@@ -211,7 +130,8 @@ fn temperament_orders_three_minds_on_every_turn() {
         Disposition::EVEN,
         Disposition::HALF_FULL,
     ]
-    .map(|d| open(&fresh(&format!("temper{}.clkmem", d.outlook)), d, false));
+    .map(|d| open(&fresh(&format!("temper{}.words", d.outlook)), d, false));
+    minds.iter_mut().for_each(|m| m.compose_replies(false));
     let mut valence = [0u64; 3];
     for (n, sentence) in sentences.iter().enumerate() {
         let own = minds
@@ -239,125 +159,129 @@ fn temperament_orders_three_minds_on_every_turn() {
     );
 }
 
-/// The mind reads the opening of Frankenstein as fiction. Every passage is
-/// kept as something read, no person is invented, the words pick up the
-/// feeling of the story, and when a passage is offered to someone it is
-/// labelled as fiction.
+/// The mind reads the opening of Frankenstein. No person is invented, the
+/// words pick up the feeling of the story, and it all survives a restart.
 #[test]
-fn a_novel_is_kept_as_fiction() {
-    let path = fresh("novel.clkmem");
+fn a_novel_leaves_only_what_it_does_to_the_words() {
+    let path = fresh("novel.words");
     let book = fs::read_to_string(repo().join("datasets/gutenberg/frankenstein.txt")).unwrap();
     let opening: String = book.chars().take(150_000).collect();
-
     let mut mind = open(&path, Disposition::EVEN, false);
-    let kept = mind.read_book("Frankenstein", true, &opening).unwrap();
-    assert!(kept > 800, "only {kept} passages");
+    let read = mind.read_book(&opening).unwrap();
+    assert!(read > 800, "only {read} sentences");
+    let held = mind.memory().len();
     mind.close().unwrap();
 
-    let mut mind = open(&path, Disposition::EVEN, false);
-    assert_eq!(mind.memory().len(), kept);
+    let mind = open(&path, Disposition::EVEN, false);
+    assert_eq!(mind.memory().len(), held);
+    assert!(held > 2000, "{held} words");
     assert_eq!(mind.memory().people().count(), 0);
-    let fiction = Origin::ReadAsFiction("Frankenstein".into());
-    for n in 0..kept as u64 {
-        assert_eq!(
-            mind.memory()
-                .get(clanker_memory::EpisodeId(n))
-                .unwrap()
-                .origin,
-            fiction
-        );
-    }
-    let (misery, seen) = mind.memory().feeling_of("misery").unwrap();
-    let (delight, _) = mind.memory().feeling_of("delight").unwrap();
-    assert!(
-        seen >= 2 && misery.v < delight.v,
-        "misery {misery:?} vs delight {delight:?}"
-    );
-
-    let mut offered = 0;
-    for remark in [
-        "i feel such misery and i am alone",
-        "my father and my friends are far away",
-        "the ice and the cold frightened me on the voyage",
-        "i was happy when my sister wrote me a letter",
-    ] {
-        let reply = mind.hear("reader", remark).unwrap();
-        if let Some(origin) = reply.origin {
-            assert_eq!(
-                origin, fiction,
-                "the only other memories are the reader's own"
-            );
-            offered += 1;
-        }
-    }
-    assert!(offered >= 1, "nothing from the book was ever offered");
+    let feeling = |w| mind.memory().entry(w).unwrap().feeling;
+    let (misery, delight) = (feeling("misery"), feeling("delight"));
+    assert!(misery.v < delight.v, "{misery:?} vs {delight:?}");
 }
 
-/// After reading part of a novel and hearing the open pool, the mind
-/// composes its own sentences. Each one is new (not any stored memory word
-/// for word), and by the engine's own reading it moves the speaker toward
-/// baseline.
+/// Conversations on 40 subjects, each with its own way of being asked about
+/// and its own words in the answer. Asked in an order of words it never
+/// heard, the mind answers on the subject, and puts its answers together
+/// rather than playing one back.
 #[test]
-fn it_composes_new_sentences_that_land() {
-    let path = fresh("voice.clkmem");
-    let book = fs::read_to_string(repo().join("datasets/gutenberg/frankenstein.txt")).unwrap();
-    let part: String = book.chars().take(220_000).collect();
-    let sentences = pool();
-    let (heard, asked) = sentences.split_at(sentences.len() - 300);
-
-    let mut mind = open(&path, Disposition::HALF_FULL, false);
-    mind.read_book("Frankenstein", true, &part).unwrap();
-    for (n, sentence) in heard.iter().enumerate() {
-        mind.hear(["ana", "brian", "chidi"][n % 3], sentence)
-            .unwrap();
-    }
-    let stored: std::collections::HashSet<String> = (0..mind.memory().len() as u64)
-        .map(|n| {
-            normal(
-                &mind
-                    .memory()
-                    .get(clanker_memory::EpisodeId(n))
-                    .unwrap()
-                    .text,
-            )
-        })
-        .collect();
-
-    let (mut composed, mut progress, mut shown) = (0usize, 0.0, Vec::new());
-    for (n, sentence) in asked.iter().enumerate() {
-        let who = format!("visitor{n}");
-        let reply = mind.hear(&who, sentence).unwrap();
-        let Some(c) = reply.composed else { continue };
-        assert!(c.progress > 0.0);
-        assert!(c.text.split(' ').count() >= 4);
-        assert!(
-            !stored.contains(&normal(&c.text)),
-            "replayed a memory: {}",
-            c.text
-        );
-        composed += 1;
-        progress += c.progress;
-        if shown.len() < 14 {
-            shown.push(format!("{sentence:?} -> {:?} ({:.2})", c.text, c.progress));
+fn it_answers_on_the_subject_it_is_asked_about() {
+    const SUBJECTS: usize = 40;
+    let mut rng = SplitMix64::new(0xA5C);
+    let word = |s: usize, k: usize| {
+        let (a, b) = (s % 8, s / 8);
+        format!(
+            "{}{}{}",
+            ["b", "d", "f", "g", "k", "l", "m", "p"][a],
+            ["a", "e", "i", "o", "u"][b],
+            ["rrin", "ltom", "vask", "ndel", "ggot", "mmer"][k]
+        )
+    };
+    let mut talk = String::new();
+    let mut heard = HashSet::new();
+    for _ in 0..60 {
+        for s in 0..SUBJECTS {
+            let mut pick = |from: &[&'static str]| from[rng.below(from.len() as u64) as usize];
+            let ask = format!(
+                "{} the {} or the {}?",
+                pick(&["Do you know", "Have you seen"]),
+                word(s, 0),
+                word(s, 1)
+            );
+            let answer = format!(
+                "{} the {} {} the {} {}.",
+                pick(&["I think", "I know", "I heard"]),
+                word(s, 2 + rng.below(2) as usize),
+                ["is by", "goes with", "came after"][rng.below(3) as usize],
+                word(s, 4 + rng.below(2) as usize),
+                ["today", "again", "in winter"][rng.below(3) as usize],
+            );
+            heard.insert(answer.clone());
+            talk += &format!("{ask}\n{answer}\n\n");
         }
     }
-    println!(
-        "composed {composed} of {}; mean progress {:.3}",
-        asked.len(),
-        progress / composed as f64
+    let mut mind = open(&fresh("subjects.words"), Disposition::EVEN, false);
+    assert_eq!(
+        mind.overhear_all(&repo(), &talk, 4).unwrap(),
+        60 * SUBJECTS * 2
     );
-    println!("{}", shown.join("\n"));
-    assert!(
-        composed * 2 >= asked.len(),
-        "composed only {composed} of {}",
-        asked.len()
-    );
+    let (mut on, mut new) = (0, 0);
+    for s in 0..SUBJECTS {
+        let ask = format!("The {}, do you know it?", word(s, 0));
+        let said = mind
+            .hear("ana", &ask)
+            .unwrap()
+            .said
+            .expect("it has an answer")
+            .text;
+        on += usize::from((2..6).any(|k| said.contains(&word(s, k))));
+        new += usize::from(!heard.contains(&said));
+    }
+    println!("{on} of {SUBJECTS} on the subject, {new} never heard in that form");
+    assert!(on * 10 >= SUBJECTS * 9, "{on} of {SUBJECTS}");
 }
 
-fn normal(text: &str) -> String {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>()
-        .join(" ")
+/// Two ways to answer are heard equally often after the same bad news. The
+/// words cannot choose between them, so where each leaves the person does.
+#[test]
+fn between_answers_that_fit_it_says_the_one_that_helps() {
+    let mut mind = open(&fresh("steer.words"), Disposition::HALF_FULL, false);
+    let things = [
+        "dog", "car", "job", "house", "phone", "garden", "boat", "ring", "coat", "map", "bike",
+        "book", "key", "tent", "lamp", "watch", "bag", "hat", "guitar", "wallet",
+    ];
+    let mut talk = String::new();
+    for round in 0..8 {
+        for thing in things {
+            let ask = format!("I lost my {thing} and I feel awful.");
+            let answers = ["You are pathetic.", "You are wonderful."];
+            talk += &format!(
+                "{ask}\n{}\n\n{ask}\n{}\n\n",
+                answers[round % 2],
+                answers[1 - round % 2]
+            );
+        }
+    }
+    mind.overhear_all(&repo(), &talk, 4).unwrap();
+    for (n, thing) in things.iter().enumerate() {
+        let who = format!("visitor{n}");
+        let reply = mind
+            .hear(&who, &format!("I lost my {thing} and I feel awful."))
+            .unwrap();
+        let fits = |w: &str| {
+            reply
+                .drafts
+                .iter()
+                .find(|d| d.text.contains(w))
+                .map(|d| d.fit)
+        };
+        let (cruel, kind) = (fits("pathetic").unwrap(), fits("wonderful").unwrap());
+        assert!((cruel - kind).abs() < 0.05, "{cruel} {kind}");
+        // It does not say the same thing twice running, so every other
+        // visitor gets its second choice.
+        if n == 0 {
+            assert!(reply.said.unwrap().text.contains("wonderful"));
+        }
+    }
 }

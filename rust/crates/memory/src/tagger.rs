@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use crate::codec::{Pack, Unpack};
+
 /// The job a word is doing in a sentence.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Part {
@@ -141,8 +143,8 @@ const CLOSED: &[(Part, &[&str])] = &[
     (
         Part::Link,
         &[
-            "at", "in", "on", "to", "from", "with", "of", "for", "about", "by", "near", "under",
-            "over", "into", "through", "after", "before", "during", "between", "like",
+            "at", "in", "on", "out", "to", "from", "with", "of", "for", "about", "by", "near",
+            "under", "over", "into", "through", "after", "before", "during", "between", "like",
         ],
     ),
     (
@@ -271,6 +273,33 @@ impl Kinds {
             .collect();
         out.sort_by_key(|a| std::cmp::Reverse(a.1));
         out
+    }
+
+    pub(crate) fn pack(&self, out: &mut Pack) {
+        let mut words: Vec<_> = self.counts.iter().collect();
+        words.sort_unstable();
+        out.u32(words.len() as u32);
+        for (word, counts) in words {
+            out.text(word);
+            counts.iter().for_each(|&n| out.u32(n));
+        }
+    }
+
+    pub(crate) fn absorb(&mut self, other: &Kinds) {
+        for (word, counts) in &other.counts {
+            let held = self.counts.entry(word.clone()).or_default();
+            held.iter_mut().zip(counts).for_each(|(a, b)| *a += b);
+        }
+    }
+
+    pub(crate) fn unpack(from: &mut Unpack<'_>) -> Option<Self> {
+        let mut kinds = Self::default();
+        for _ in 0..from.u32()? {
+            let word = from.text()?;
+            let counts = [from.u32()?, from.u32()?, from.u32()?];
+            kinds.counts.insert(word, counts);
+        }
+        Some(kinds)
     }
 
     fn seen(&self, word: &str) -> [u32; 3] {

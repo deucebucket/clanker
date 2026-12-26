@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#101418">
 <title>Clanker: live trace</title>
 <link rel="icon" href="data:,">
@@ -19,18 +19,18 @@ button, input, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 .num { font-variant-numeric: tabular-nums; }
 
-.app { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+.app { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr); grid-template-rows: auto minmax(0, 1fr); height: var(--seen, 100dvh); }
 .bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0; }
 .bar h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
 .bar h1 span { color: var(--dim); font-weight: 400; }
 .stats { display: flex; gap: 18px; color: var(--dim); font-size: 13px; overflow: hidden; white-space: nowrap; }
 .stats b { color: var(--text); font-weight: 500; }
 .bar .spacer { flex: 1; }
-.ghost { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; font-size: 13px; color: var(--dim); cursor: pointer; white-space: nowrap; }
+.ghost { text-decoration: none; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; font-size: 13px; color: var(--dim); cursor: pointer; white-space: nowrap; }
 .ghost:hover { color: var(--text); border-color: var(--dim); }
 
 .tabs { display: none; }
-.stage { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
+.stage { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
 .scan { position: relative; min-height: 0; background:
   linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 48px,
   linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 48px 100%, #0C1013; background-blend-mode: normal; }
@@ -57,6 +57,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .corner.tl { left: 12px; top: 10px; } .corner.tr { right: 12px; top: 10px; text-align: right; } .corner.bl { left: 12px; bottom: 8px; }
 #now { position: absolute; right: 12px; bottom: 8px; left: 40%; text-align: right; font-size: 12.5px; color: var(--hot); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.meter { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 20px; padding: 9px 14px 10px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12.5px; }
+.use { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 8px; align-content: start; min-width: 0; }
+.use span { color: var(--dim); } .use b { font-weight: 500; text-align: right; }
+.use div { grid-column: 1 / -1; height: 3px; background: var(--line); }
+.use div i { display: block; height: 100%; width: 0; background: var(--signal); transition: width .5s; }
+.meter p { grid-column: 1 / -1; margin: 0; color: var(--dim); }
+.meter p b { color: var(--text); font-weight: 500; }
 .readout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); border-top: 1px solid var(--line); background: var(--panel); }
 .block { padding: 10px 14px 12px; min-width: 0; }
 .block + .block { border-left: 1px solid var(--line); }
@@ -88,19 +95,25 @@ button, input, textarea { font: inherit; color: inherit; }
 .msg .by { font-size: 11.5px; color: var(--dim); margin-bottom: 2px; }
 .msg .words { font-size: 15.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .msg.you { align-self: flex-end; background: #1B2733; border-color: #2B3D50; }
-.msg.memory { align-self: flex-start; border-left: 2px solid var(--signal); }
 .msg.own { align-self: flex-start; border-left: 2px solid var(--land); }
 .msg.quiet { align-self: flex-start; color: var(--dim); border-style: dashed; }
 .msg .meta { margin-top: 5px; font-size: 11.5px; color: var(--dim); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.rate { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--dim); }
+.rate button { background: none; border: 1px solid var(--line); border-radius: 5px; padding: 7px 14px; cursor: pointer; }
+.rate button[aria-pressed=true] { background: var(--land); border-color: var(--land); color: #101418; font-weight: 600; }
+.rate button.no[aria-pressed=true] { background: #E08A8A; border-color: #E08A8A; }
+.w { background: none; border: 0; padding: 2px 0; margin: 0; cursor: pointer; border-radius: 3px; }
+.w[aria-pressed=true] { text-decoration: line-through; text-decoration-thickness: 2px; color: #E08A8A; }
 .parts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 7px; padding-top: 7px; border-top: 1px solid #2B3D50; }
 .part { display: inline-flex; flex-direction: column; font-size: 12.5px; line-height: 1.25; }
 .part b { font-weight: 500; }
 .part i { font-style: normal; font-size: 10.5px; color: var(--dim); }
-.part.action i { color: var(--signal); } .part.thing i { color: var(--land); } .part.describer i { color: var(--you); }
+.part.SOLID i { color: var(--signal); } .part.LIQUID i { color: var(--you); }
 .msg .meta .tag { border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; }
 .caret::after { content: ""; display: inline-block; width: 1.5px; height: 1em; background: currentColor; margin-left: 1px; vertical-align: -2px; animation: blink .8s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .busy { align-self: flex-start; font-size: 12.5px; color: var(--dim); padding: 2px 4px; }
+#notice a { color: var(--you); }
 #notice { margin: 0; padding: 0 14px 6px; font-size: 11.5px; color: var(--dim); }
 #oops { color: #E08A8A; font-size: 12.5px; padding: 0 14px; }
 form#say { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 6px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
@@ -127,17 +140,18 @@ input::placeholder, textarea::placeholder { color: #5F6C7B; }
 }
 /* Phones and the fold's cover screen: one column, brain pinned on top, tabs below */
 @media (max-width: 699px) {
-  .app { grid-template-columns: 1fr; grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .app { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto minmax(0, 1fr); }
   .bar { padding: 8px 12px; gap: 10px; }
   .stats span:nth-child(n+2) { display: none; }
   .stage { display: contents; }
   .scan { grid-row: 2; height: 31dvh; min-height: 170px; border-bottom: 1px solid var(--line); }
   #brain text, .corner.tr, .corner.bl { display: none; }
   #now { left: 12px; text-align: left; }
-  .tabs { grid-row: 3; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--panel); border-bottom: 1px solid var(--line); }
+  .meter { grid-row: 3; gap: 5px 14px; padding: 7px 12px 8px; border-top: 0; border-bottom: 1px solid var(--line); font-size: 11.5px; }
+  .tabs { grid-row: 4; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--panel); border-bottom: 1px solid var(--line); }
   .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 9px 4px; color: var(--dim); font-size: 13.5px; cursor: pointer; }
   .tabs button[aria-selected=true] { color: var(--text); border-bottom-color: var(--signal); }
-  .readout, .chat { grid-row: 4; grid-column: 1; min-height: 0; }
+  .readout, .chat { grid-row: 5; grid-column: 1; min-height: 0; }
   .readout { display: block; border-top: 0; overflow: auto; }
   .readout .block { display: none; border: 0; padding: 14px; }
   .drafts { max-height: none; }
@@ -150,8 +164,15 @@ input::placeholder, textarea::placeholder { color: #5F6C7B; }
   form#say { grid-template-columns: 64px minmax(0, 1fr) auto; }
   .msg { max-width: 94%; }
 }
-@media (max-width: 699px) and (max-height: 560px) { .scan { height: 24dvh; min-height: 120px; } }
-@media (prefers-reduced-motion: reduce) { .caret::after { animation: none; } .chan .m, .draft::after, .site .heat { transition: none; } }
+@media (max-width: 699px) and (max-height: 560px) { .scan { height: 24dvh; min-height: 120px; } .meter { display: none; } }
+/* An on-screen keyboard is up: the conversation gets the room that is left */
+.typing #notice, .typing .meter, .typing .readout { display: none; }
+.typing #log { padding-top: 8px; }
+@media (max-width: 699px) {
+  .typing .bar, .typing .scan, .typing .tabs { display: none; }
+  .typing .chat { grid-row: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { .caret::after { animation: none; } .chan .m, .draft::after, .site .heat, .use i { transition: none; } }
 </style>
 </head>
 <body data-tab="chat">
@@ -160,12 +181,13 @@ input::placeholder, textarea::placeholder { color: #5F6C7B; }
     <h1>Clanker <span>live trace</span></h1>
     <div class="stats num" id="stats" aria-live="polite"></div>
     <div class="spacer"></div>
+    <a class="ghost" href="/about">About</a>
     <button class="ghost" id="shelfbtn" type="button" aria-expanded="false">Give it a book</button>
   </header>
 
   <section class="stage" aria-label="The mind at work">
     <div class="scan">
-      <svg id="brain" viewBox="0 0 900 620" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Side view of a brain. Each reply is traced from hearing, through feeling, the word web and memory, to aim, voice and judge, then to learning.">
+      <svg id="brain" viewBox="0 0 900 620" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Side view of a brain. Each reply is traced from hearing, through feeling, the word web and what comes to mind, to aim, voice and judge, then to learning.">
         <defs>
           <radialGradient id="tissue" cx="46%" cy="42%" r="65%"><stop offset="0" stop-color="#39424D"/><stop offset="1" stop-color="#1B2128"/></radialGradient>
           <radialGradient id="heat"><stop offset="0" stop-color="#FFF6DD"/><stop offset=".25" stop-color="#F2A33A" stop-opacity=".9"/><stop offset=".6" stop-color="#C8501E" stop-opacity=".35"/><stop offset="1" stop-color="#C8501E" stop-opacity="0"/></radialGradient>
@@ -189,13 +211,19 @@ input::placeholder, textarea::placeholder { color: #5F6C7B; }
       <div class="corner bl">Regions are functional stand-ins, not anatomy</div>
       <div id="now" aria-live="polite"></div>
     </div>
+    <div class="meter num" id="meter" aria-label="What the last reply cost this computer">
+      <div class="use" id="use-processor"><span>CPU</span><b>idle</b><div><i></i></div></div>
+      <div class="use" id="use-graphics"><span>GPU</span><b>idle</b><div><i></i></div></div>
+      <div class="use" id="use-memory"><span>Memory</span><b>idle</b><div><i></i></div></div>
+      <p id="usednote"><b>There is no AI model behind this.</b> It counts words and does the math on an ordinary processor.</p>
+    </div>
     <div class="readout">
       <div class="block" id="signals">
         <h2>Seven scales <span class="legend"><span><i style="background:var(--you)"></i>you</span><span><i style="border:1.5px solid var(--signal);border-radius:0;transform:rotate(45deg)"></i>ideal reply</span><span><i style="background:var(--land)"></i>after reply</span><span><i style="background:var(--mind);border-radius:1px"></i>its mood</span></span></h2>
         <div id="chans"></div>
       </div>
       <div class="block" id="draftsblock">
-        <h2>Drafts, scored by how far each would move you toward level</h2>
+        <h2>Drafts: words that answer you, then where each would leave you</h2>
         <div class="drafts" id="drafts"><div class="none">Nothing drafted yet.</div></div>
       </div>
     </div>
@@ -209,17 +237,15 @@ input::placeholder, textarea::placeholder { color: #5F6C7B; }
 
   <section class="chat" aria-label="Conversation">
     <form id="shelf">
-      <input id="title" aria-label="Title" placeholder="Title" required>
-      <div class="row"><label><input type="radio" name="kind" value="fiction" checked> A story (fiction)</label><label><input type="radio" name="kind" value="fact"> An account (fact)</label></div>
       <textarea id="book" aria-label="Text to read" placeholder="Paste the text here" required></textarea>
       <div class="row"><button class="go" id="readit">Read it</button><span id="readnote"></span></div>
     </form>
-    <div id="log"><div class="hello"><b>Say something.</b>It reads how your words feel, recalls what fits, and answers. Each step is traced on the brain as it happens. No language model is involved.</div></div>
-    <p id="notice" hidden>Shared public demo. What you type is stored and learned from, and its words can turn up in what it says to other people, so type nothing private.</p>
+    <div id="log"><div class="hello"><b>Say something.</b>It reads how your words feel, lets them wake other words, and builds an answer one word at a time. Each step is traced on the brain. No language model is involved.</div></div>
+    <p id="notice" hidden>Everyone here teaches one mind, and your words can turn up in what it says to others. Chats are logged for 90 days so its replies can be checked. Type nothing private. <a href="/about">More about it</a></p>
     <div id="oops" role="alert"></div>
     <form id="say">
-      <input id="who" aria-label="Your name" value="you" autocomplete="off" maxlength="24">
-      <input id="text" aria-label="What you say" placeholder="Say something" autocomplete="off" maxlength="400" enterkeyhint="send" required>
+      <input id="who" aria-label="Your name" placeholder="Name" autocomplete="nickname" autocapitalize="words" enterkeyhint="next" maxlength="24">
+      <input id="text" aria-label="What you say" placeholder="Say something" autocomplete="off" autocapitalize="sentences" maxlength="400" enterkeyhint="send" required>
       <button class="go" id="send">Send</button>
     </form>
   </section>
@@ -232,7 +258,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const svg = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const wait = ms => new Promise(r => setTimeout(r, still ? 0 : ms));
-const pct = x => (x >= 0 ? "+" : "") + Math.round(x * 100) + "%";
+const worth = d => d.worth;
 const AXES = ["Valence", "Arousal", "Dominance", "Urgency", "Gravity", "Self-worth", "Intent"];
 
 const SITES = {
@@ -240,7 +266,7 @@ const SITES = {
   you:    { x: 646, y: 326, name: "Who you are", idle: "its picture of you", side: 1 },
   feel:   { x: 480, y: 300, name: "Feeling",     idle: "its own mood", side: -1 },
   web:    { x: 596, y: 214, name: "Word web",    idle: "words wake words", side: 1 },
-  memory: { x: 548, y: 420, name: "Memory",      idle: "what fits and helps", side: 1 },
+  memory: { x: 548, y: 420, name: "In mind",     idle: "words that came up", side: 1 },
   aim:    { x: 236, y: 268, name: "Aim",         idle: "what a reply should feel like", side: 1 },
   judge:  { x: 356, y: 178, name: "Judge",       idle: "reads its own drafts", side: 1 },
   voice:  { x: 284, y: 352, name: "Voice",       idle: "builds sentences", side: 1 },
@@ -290,10 +316,19 @@ function fire(key, text) {
 }
 function words(list) {
   const box = $("words"); box.replaceChildren(); const s = SITES.web, shown = list.slice(0, 5);
+  const taken = Object.values(SITES).flatMap(o => [...o.g.querySelectorAll("text")].map(t => t.getBBox()));
   shown.forEach((w, k) => {
-    const ang = -Math.PI * (0.12 + 0.76 * (shown.length === 1 ? .5 : k / (shown.length - 1))), r = 58 + (k % 2) * 20, x = s.x + Math.cos(ang) * r, y = s.y + Math.sin(ang) * r;
-    const t = svg("text", { class: "word", x, y: y - 4, "text-anchor": "middle" }, w);
-    box.append(svg("line", { class: "wordline", x1: s.x, y1: s.y, x2: x, y2: y }), t);
+    const ang = -Math.PI * (0.12 + 0.76 * (shown.length === 1 ? .5 : k / (shown.length - 1)));
+    const t = svg("text", { class: "word", "text-anchor": "middle" }, w), line = svg("line", { class: "wordline", x1: s.x, y1: s.y });
+    box.append(line, t);
+    let at;
+    for (let r = 58; r < 190; r += 6) {
+      const x = s.x + Math.cos(ang) * r, y = s.y + Math.sin(ang) * r;
+      t.setAttribute("x", x); t.setAttribute("y", y - 4); line.setAttribute("x2", x); line.setAttribute("y2", y);
+      at = t.getBBox();
+      if (!taken.some(o => at.x < o.x + o.width + 5 && o.x < at.x + at.width + 5 && at.y < o.y + o.height + 3 && o.y < at.y + at.height + 3)) break;
+    }
+    taken.push(at);
     setTimeout(() => t.style.opacity = 1, still ? 0 : 70 * k);
   });
 }
@@ -316,14 +351,23 @@ function showState(st) {
   mark("mind", st.own);
   const mood = st.outlook > 0.2 ? "half full" : st.outlook < -0.2 ? "half empty" : "even";
   const stats = $("stats"); stats.replaceChildren();
-  for (const [k, v] of [["memories", st.memories.toLocaleString()], ["words understood", st.understood.toLocaleString()], ["people", st.known], ["outlook", mood], ["replies measured", st.turns]]) { const s = el("span"); s.append(k + " ", el("b", null, v)); stats.append(s); }
+  for (const [k, v] of [["words", st.words.toLocaleString()], ["sorted for sure", st.understood.toLocaleString()], ["people", st.known], ["outlook", mood], ["replies measured", st.turns]]) { const s = el("span"); s.append(k + " ", el("b", null, v)); stats.append(s); }
   $("shelfbtn").hidden = st.public; if (st.public) $("notice").hidden = false;
 }
 
-async function play(who, said, r, st, parts) {
+function gauge(name, text, share) { const g = $("use-" + name); g.querySelector("b").textContent = text; g.querySelector("i").style.width = Math.min(100, share * 100) + "%"; }
+function showUsed(u) {
+  const size = n => n >= 2 ** 30 ? (n / 2 ** 30).toFixed(1) + " GB" : Math.round(n / 2 ** 20) + " MB";
+  if (u.processor === null) gauge("processor", "not measured", 0);
+  else { const share = u.took ? u.processor / u.took / u.cores : 0; gauge("processor", `${(share * 100).toFixed(share < .1 ? 1 : 0)}% for ${u.took.toFixed(2)} s`, share); }
+  gauge("graphics", u.graphics ? "in use" : "0%, not used", u.graphics ? 1 : 0);
+  gauge("memory", size(u.memory), u.all_memory ? u.memory / u.all_memory : 0);
+}
+
+async function play(who, said, r, st, parts, used, id) {
   const t0 = performance.now();
   const mine = bubble("you", who, said); meta(mine, [`valence ${r.heard[0]}`, `arousal ${r.heard[1]}`, `urgency ${r.heard[3]}`]);
-  if (parts && parts.length) { const row = el("div", "parts"); for (const [w, part, seen] of parts) { const p = el("span", "part " + part + (seen ? "" : " fixed")); p.append(el("b", null, w), el("i", null, part)); row.append(p); } mine.append(row); $("log").scrollTop = 1e9; }
+  if (parts && parts.length) { const row = el("div", "parts"); for (const [w, cls, seen, phase] of parts) { const p = el("span", "part " + phase); p.title = `${phase.toLowerCase()}, met ${seen.toLocaleString()} times`; p.append(el("b", null, w), el("i", null, cls)); row.append(p); } mine.append(row); $("log").scrollTop = 1e9; }
   const busy = el("div", "busy", "tracing\u2026"); $("log").append(busy); $("log").scrollTop = 1e9;
   for (const k in SITES) SITES[k].g.classList.remove("was", "on");
   $("words").replaceChildren(); $("clock").textContent = "tracing";
@@ -331,34 +375,55 @@ async function play(who, said, r, st, parts) {
   await run("in", "hear"); fire("hear", `valence ${r.heard[0]}, intent ${r.heard[6]}`);
   await run("hear", "you"); fire("you", `valence ${r.speaker[0]}, worth ${r.speaker[5]}`); mark("you", r.speaker);
   await run("you", "feel"); fire("feel", `valence ${r.own[0]}, gravity ${r.own[4]}`); mark("mind", r.own);
-  const lit = r.memory ? r.memory.via : [];
-  await run("feel", "web"); fire("web", lit.length ? `${lit.length} words active` : "no known words"); words(lit); await wait(220);
-  await run("web", "memory"); fire("memory", r.memory ? `match, ${Math.round(r.memory.context * 100)}% context` : "nothing it may tell you");
+  const lit = [...new Set(r.recalled.map(w => w.via))], came = r.recalled.map(w => w.word);
+  await run("feel", "web"); fire("web", lit.length ? `from ${lit.slice(0, 3).join(", ")}` : "no ties yet"); words(came); await wait(220);
+  await run("web", "memory"); fire("memory", r.filled ? `knows: ${r.filled}` : came.length ? came.slice(0, 3).join(", ") : "nothing yet");
   await run("memory", "aim"); fire("aim", r.wanted ? `target valence ${r.wanted[0]}` : "drafting off"); mark("aim", r.wanted);
   await run("aim", "voice"); fire("voice", r.drafts.length ? `${r.drafts.length} drafts` : "no draft held");
 
-  const sorted = [...r.drafts].sort((a, b) => b.progress - a.progress), box = $("drafts"); box.replaceChildren();
-  if (!sorted.length) box.append(el("div", "none", "No draft held together. It needs more words around this subject."));
-  const rows = sorted.map(d => { const row = el("div", "draft" + (d.progress <= 0 ? " bad" : "")); row.append(el("span", null, d.text), el("em", "num", pct(d.progress))); box.append(row); return [row, d]; });
-  for (const d of r.drafts.slice(0, 4)) { await run("voice", "judge", 150); fire("judge", `${pct(d.progress)}`); await run("judge", "voice", 130); }
-  requestAnimationFrame(() => rows.forEach(([row, d]) => row.style.setProperty("--w", Math.min(100, Math.abs(d.progress) * 100) + "%")));
-  if (r.composed) rows.find(([, d]) => d.text === r.composed.text)?.[0].classList.add("win");
-  const best = r.composed && (!r.memory || r.composed.progress >= r.memory.progress) ? r.composed : r.memory;
-  mark("land", best ? best.predicted : null);
+  const sorted = [...r.drafts].sort((a, b) => worth(b) - worth(a)).slice(0, 12), most = Math.max(.01, ...sorted.map(d => Math.abs(worth(d)))), box = $("drafts"); box.replaceChildren();
+  if (!sorted.length) box.append(el("div", "none", "No draft held together. It has not met enough words around this."));
+  const rows = sorted.map(d => { const row = el("div", "draft" + (worth(d) < 0 ? " bad" : "")); row.append(el("span", null, d.text), el("em", "num", worth(d).toFixed(2))); row.title = `answers you ${d.answers.toFixed(2)}, suits the feeling ${d.suits.toFixed(2)}, steering ${d.steers.toFixed(2)}`; box.append(row); return [row, d]; });
+  for (const d of r.drafts.slice(0, 4)) { await run("voice", "judge", 150); fire("judge", `leaves you ${d.steers >= 0 ? "nearer" : "further"}`); await run("judge", "voice", 130); }
+  requestAnimationFrame(() => rows.forEach(([row, d]) => row.style.setProperty("--w", Math.abs(worth(d)) / most * 100 + "%")));
+  if (r.said) rows.find(([, d]) => d.text === r.said.text)?.[0].classList.add("win");
+  mark("land", r.said ? r.said.predicted : null);
   await run("voice", "out", 300); busy.remove();
   $("clock").textContent = `trace ${((performance.now() - t0) / 1000).toFixed(1)} s`;
 
-  if (r.memory) {
-    const m = r.memory, from = { told: "you told it this", lived: "it lived this", fact: "read in " + m.origin.name, fiction: "fiction, " + m.origin.name }[m.origin.kind];
-    const b = bubble("memory", "Recalled: " + from, ""); await type(b.lastChild, m.text);
-    meta(b, [...m.via.slice(0, 3).map(w => el("span", "tag", w)), "moves you " + pct(m.progress)]);
-  }
-  if (r.composed) { const b = bubble("own", "Composed", ""); await type(b.lastChild, r.composed.text); meta(b, ["reads valence " + r.composed.reading[0], "moves you " + pct(r.composed.progress)]); }
-  if (!r.memory && !r.composed) bubble("quiet", "No reply", "Nothing it knows would help here yet. It kept what you said.");
+  if (r.said) {
+    const b = bubble("own", "Clanker", ""); await type(b.lastChild, r.said.text);
+    meta(b, [...(r.filled ? [el("span", "tag", "it knew: " + r.filled)] : came.slice(0, 4).map(w => el("span", "tag", w))), "reads valence " + r.said.reading[0], ...(used.processor === null ? [] : [`${used.processor.toFixed(2)} s of CPU`])]);
+    rateable(b, id);
+  } else bubble("quiet", "No reply", "It has no words for this yet. It learned from yours.");
   run("memory", "learn", 500).then(() => fire("learn", `${st.turns} replies measured`));
   showState(st);
 }
 
+// The owner's browser is given a key once, after the # so it is never sent
+// with a page, and can then mark replies.
+let owner = null;
+try {
+  const given = location.hash.match(/^#owner=([0-9a-f]{32,})$/);
+  if (given) { localStorage.setItem("clanker-owner", given[1]); history.replaceState(null, "", "/"); }
+  owner = localStorage.getItem("clanker-owner");
+} catch {}
+function rateable(box, id) {
+  if (!owner || id == null) return;
+  const line = box.querySelector(".words"), words = line.textContent.split(" "), wrong = new Set(); let verdict = "none";
+  const note = el("span", null, "Tap a word to cross it out"), press = (b, on) => b.setAttribute("aria-pressed", on);
+  const send = async () => {
+    try {
+      const res = await fetch("/rate", { method: "POST", headers: { "X-Clanker": "1", "X-Clanker-Owner": owner, "Content-Type": "text/plain" }, body: `${id} ${verdict} ${[...wrong].sort((a, b) => a - b).join(",")}`.trim() });
+      note.textContent = res.ok ? "Saved" : res.status === 403 ? "This browser is not the owner's" : "Not saved: " + await res.text();
+    } catch { note.textContent = "Not saved: the server did not answer"; }
+  };
+  line.replaceChildren();
+  words.forEach((w, k) => { const b = el("button", "w", w); b.type = "button"; press(b, false); b.addEventListener("click", () => { wrong.has(k) ? wrong.delete(k) : wrong.add(k); press(b, wrong.has(k)); send(); }); line.append(b, " "); });
+  const row = el("div", "rate"), good = el("button", null, "Good"), bad = el("button", "no", "Bad");
+  for (const [b, v] of [[good, "good"], [bad, "bad"]]) { b.type = "button"; press(b, false); b.addEventListener("click", () => { verdict = verdict === v ? "none" : v; press(good, verdict === "good"); press(bad, verdict === "bad"); send(); }); }
+  row.append(good, bad, note); box.append(row); $("log").scrollTop = 1e9;
+}
 function key() {
   let k = null;
   try { k = localStorage.getItem("clanker-key"); } catch {}
@@ -370,24 +435,49 @@ async function post(path, body) {
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
+try { $("who").value = localStorage.getItem("clanker-name") || ""; } catch {}
+$("who").addEventListener("input", () => { try { localStorage.setItem("clanker-name", $("who").value.trim()); } catch {} });
 $("say").addEventListener("submit", async e => {
   e.preventDefault();
   const who = $("who").value.trim() || "you", text = $("text").value.trim();
   if (!text) return;
   $("send").disabled = true; $("oops").textContent = ""; $("log").querySelector(".hello")?.remove(); $("text").value = "";
-  try { const out = await post("/hear", who + "\n" + text.replace(/\n/g, " ")); await play(who, text, out.reply, out.state, out.parts); }
-  catch (err) { $("oops").textContent = "That did not go through: " + err.message; $("log").querySelector(".busy")?.remove(); }
-  finally { $("send").disabled = false; if (innerWidth > 699) $("text").focus(); }
+  gauge("processor", "measuring", 0);
+  try { const out = await post("/hear", who + "\n" + text.replace(/\n/g, " ")); showUsed(out.used); await play(who, text, out.reply, out.state, out.parts, out.used, out.id); }
+  catch (err) { $("oops").textContent = "That did not go through: " + err.message; $("log").querySelector(".busy")?.remove(); gauge("processor", "not measured", 0); }
+  finally { $("send").disabled = false; if (!touch) $("text").focus(); }
 });
-$("shelfbtn").addEventListener("click", () => { const open = $("shelf").classList.toggle("open"); $("shelfbtn").setAttribute("aria-expanded", open); if (open) { tab("chat"); $("title").focus(); } });
+$("shelfbtn").addEventListener("click", () => { const open = $("shelf").classList.toggle("open"); $("shelfbtn").setAttribute("aria-expanded", open); if (open) { tab("chat"); $("book").focus(); } });
 $("shelf").addEventListener("submit", async e => {
   e.preventDefault();
-  const kind = document.querySelector("input[name=kind]:checked").value;
-  $("readit").disabled = true; $("readnote").textContent = "Reading. A long book takes a minute.";
-  try { const out = await post("/read", $("title").value.replace(/\n/g, " ") + "\n" + kind + "\n" + $("book").value); $("readnote").textContent = `Kept ${out.kept.toLocaleString()} passages as ${kind}.`; showState(out.state); $("book").value = ""; fire("memory", `read ${out.kept.toLocaleString()} passages`); }
+  $("readit").disabled = true; $("readnote").textContent = "Reading. A long book takes a few minutes.";
+  try { const out = await post("/read", $("book").value); $("readnote").textContent = `Read ${out.read.toLocaleString()} sentences and kept only what they did to the weights.`; showState(out.state); $("book").value = ""; fire("web", `read ${out.read.toLocaleString()} sentences`); }
   catch (err) { $("readnote").textContent = "Could not read it: " + err.message; }
   finally { $("readit").disabled = false; }
 });
+// A keyboard on the screen covers the page or shrinks it, depending on the
+// phone; either way what can still be seen is the visual viewport.
+const touch = matchMedia("(pointer: coarse)").matches, view = window.visualViewport;
+let tallest = 0, wide = 0;
+function makeRoom() {
+  if (view.scale > 1.01) return;
+  if (view.width !== wide) { wide = view.width; tallest = 0; }
+  tallest = Math.max(tallest, view.height);
+  const typing = document.activeElement?.closest("#say") && tallest - view.height > 120;
+  document.body.classList.toggle("typing", !!typing);
+  document.documentElement.style.setProperty("--seen", view.height + "px");
+  if (typing) scrollTo(0, 0);
+  if (!$("log").querySelector(".hello")) $("log").scrollTop = $("log").scrollHeight;
+}
+if (touch && view) {
+  makeRoom();
+  view.addEventListener("resize", makeRoom);
+  view.addEventListener("scroll", () => { if (document.body.classList.contains("typing")) scrollTo(0, 0); });
+  // Tapping Send must not take the keyboard away.
+  $("send").addEventListener("pointerdown", e => { if (document.activeElement === $("text")) e.preventDefault(); });
+  $("send").addEventListener("mousedown", e => { if (document.activeElement === $("text")) e.preventDefault(); });
+}
+$("who").addEventListener("keydown", e => { if (e.key === "Enter" && !$("text").value.trim()) { e.preventDefault(); $("text").focus(); } });
 function tab(name) { document.body.dataset.tab = name; document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name)); }
 document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => tab(b.dataset.tab)));
 buildBrain(); buildChans();

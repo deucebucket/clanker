@@ -1,19 +1,23 @@
 //! The conversation loop.
 //!
-//! A [`Mind`] hears people, keeps what they say as memories, learns how its
-//! words land, and answers by telling the memory that fits the moment. It
-//! can also read a book, keeping it as something read rather than lived.
-//!
-//! It answers two ways: by telling a memory word for word, and by composing
-//! a new sentence out of word orders it has met, steered toward the reading
-//! that would best move the listener and judged by reading its own drafts.
-//! It knows no grammar beyond what it has heard or read.
+//! A [`Mind`] hears people and answers. It works out what a remark is about
+//! and what it asks, lets the weights between words propose replies, reads
+//! its own drafts, and says the one whose feeling best suits what was felt. Everything it hears or reads changes the weights of words
+//! and is then gone; no sentence is kept.
 
+mod audit;
 mod disposition;
 mod mind;
+mod ratings;
 mod reader;
 mod saved;
+mod usage;
+mod version;
 
+pub use audit::{mask, Audit, KEPT};
 pub use disposition::Disposition;
 pub use mind::{Composed, Mind, Reply};
-pub use reader::{EngineProcess, Reader};
+pub use ratings::{Exchange, Rating, Ratings};
+pub use reader::{read_all, EngineProcess, Reader};
+pub use usage::{since_start, Meter, Tally, Usage};
+pub use version::Version;
