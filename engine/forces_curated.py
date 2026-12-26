@@ -2598,7 +2598,7 @@ EMOTIONAL_VOCABULARY.update(_BODY_AUTONOMY)
 # These words are neutral in isolation but become crisis signals in combination.
 # Mild negative V + elevated U + high G = "something heavy is being discussed"
 _CRISIS_METHOD_WORDS = {
-    'goodbye':      (-20, +5, -10, +15, -20),    # farewell — mild alone, heavy in context
+    'goodbye':      (-6, 0, 0, 0, -8),           # taking leave; what weighs is beside it
     'pill':         (-10, +5, -5, +10, -10),      # medication — context-dependent
     'pills':        (-10, +5, -5, +10, -10),
     'painkillers':  (-15, +5, -10, +10, -10),

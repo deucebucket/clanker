@@ -76,7 +76,7 @@ def test_manifest_has_frozen_whole_conversation_corpus():
     manifest = load_manifest()
     heldout = manifest["splits"]["heldout"]
     development = manifest["splits"]["development"]
-    assert manifest["baseline_code_commit"] == "94944d47bfd3616f76fc454d56a1eda3bc825adb"
+    assert manifest["baseline_code_commit"] == "c236186b43b70c348ed36b9eaf1e8eb8976d230e"
     assert heldout["turn_count"] >= 500
     assert development["turn_count"] >= 60
     assert heldout["domain_turns"] == {
@@ -1688,7 +1688,12 @@ def test_report_provenance_resources_and_failure_membership_fail_closed(
     forged["modes"]["sentence_only"]["latency"]["observations"].sort(
         key=lambda item: (item["domain"], item["conversation_id"], item["turn_id"])
     )
-    with pytest.raises(CorpusIntegrityError, match="resource/latency population"):
+    # Before Python 3.12 a sum of floats depends on their order, so moving an
+    # observation can change the total and be refused for that first.
+    with pytest.raises(
+        CorpusIntegrityError,
+        match="resource/latency population|sufficient-stat observations",
+    ):
         _validate_aggregate_artifacts(forged, failures, conversations)
 
     if failures:
@@ -2356,7 +2361,7 @@ def test_baseline_is_aggregate_only_and_exact_post_113():
     if not report_path.with_suffix(".current").exists():
         pytest.skip("baseline is published only after the immutable core is accepted")
     report, failures, generation_dir = load_published_artifacts(report_path)
-    assert report["production_code_commit"] == "94944d47bfd3616f76fc454d56a1eda3bc825adb"
+    assert report["production_code_commit"] == "c236186b43b70c348ed36b9eaf1e8eb8976d230e"
     assert set(report["modes"]) == {"sentence_only", "stateful", "transition_corrected"}
     assert report["development_correction_bundle"]["lookup_store_unchanged"] is True
     subprocess.run(
