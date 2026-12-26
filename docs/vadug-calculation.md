@@ -14,8 +14,25 @@ Four layers, bottom-up:
 
 1. **Roles**: Each word gets a structural role (27 types)
 2. **Proximity**: Distance-based influence fields between words (decay 0.90x/word)
-3. **Structures**: Pattern recognition on role sequences (66 patterns)
+3. **Structures**: Pattern recognition on role sequences (68 patterns)
 4. **Physics**: Momentum-based force application, produces final VADUGWI
+
+### Several sentences
+
+Each sentence goes through the whole pipeline on its own, so words of two
+sentences never make one pattern. The readings are then joined, in every
+dimension, by how far each is from rest:
+
+```
+together = rest + sum(d * |d|) / sum(|d|)      d = reading - rest
+```
+
+What is felt strongly in one sentence is not worn away by a plain one next to it.
+
+Signs of danger can be spread over a message ("Everyone would be better off.
+Without me."). Farewells, removing oneself, giving things away and getting the
+means are also looked for across the whole message. If one is there that no
+sentence holds alone, the whole message counts as one sentence more.
 
 ## Layer 1: Word Role Classification
 
@@ -106,7 +123,7 @@ For "sad" at position 3:
 - "I" at distance 3: SELF_REF, influence = 0.90^3 = 0.73, coeff *= 1.34
 - Combined: 1.0 x 1.87 x 1.34 = 2.50 (engine trace: coeff=2.503)
 
-## Layer 3: Structure Detection (66 Patterns)
+## Layer 3: Structure Detection (68 Patterns)
 
 Role sequences form patterns, like chess openings. A sample:
 
@@ -168,6 +185,19 @@ push = min(1.0, total_force / 86.2) * 1.0 * sign * |dV| * FORCE_SCALE
 # Adaptive momentum blend
 V = V_prev * m_eff + target_V * (1 - m_eff) + push
 ```
+
+### Plain Words
+
+A word with next to no force of its own (`|dV| <= 8` and
+`|dV|+|dA|+|dD|+|dU| <= 16`, and not EMOTIONAL) is not a counter-force. It lets
+the feeling fade a little and pushes nowhere:
+
+```
+state = rest + (state - rest) * 0.75
+```
+
+The 0.75 was chosen in a sweep from 0.557 to 1.0: slower fades scored the same on
+everyday remarks and raised false crisis alarms.
 
 ### Structure Adjustments (after word loop)
 

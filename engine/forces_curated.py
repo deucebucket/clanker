@@ -4097,7 +4097,7 @@ _R20 = {
     'recovering':   (5, 5, -5, 5, 10),             # healing process
     'garden':       (10, -5, 5, 0, 8),
     'planted':      (10, 5, 10, 0, 8),
-    'locked':       (-20, 10, -20, 10, -8),        # "locked out" = excluded/trapped
+    'locked':       (-10, 5, -10, 5, -5),         # a door or a car; "locked out" is its own entry
     'poisoned':     (-35, 15, 15, 10, -12),        # turning others against
     'recorded':     (-5, 5, 5, 5, 5),              # context-dep -- recorded without permission vs recorded lullaby
     'permission':   (-5, 5, -5, 5, 5),

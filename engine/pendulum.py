@@ -11,6 +11,7 @@ bypassed, or swapped.
 """
 
 import re
+from dataclasses import replace
 from math import tanh, exp, log
 from typing import List, Optional, Tuple
 
@@ -25,6 +26,10 @@ from .phase import is_solvent, get_phase
 
 # ── Physics constants (fixed, never tuned per-sentence) ─────────
 
+# How little force a word has to have to count as plain.
+PLAIN = 8
+# What is left of a feeling after one plain word.
+FADE = 0.75
 CENTER = 128.0
 M_BASE = 0.557            # champion v2: genetically optimized 2026-04-03
 M_AROUSAL_SCALE = 0.25    # arousal-scaled momentum: high A = sticky state
@@ -897,6 +902,19 @@ def accumulate_forces(context: dict) -> dict:
                     and abs(word_force[4]) <= 5):
                 word_force = None
 
+        # A plain word has nothing to say about the feeling, so it only lets
+        # it fade a little. Pulling it to rest like a counter-force would let
+        # "the" and "that" wear away what "happy" put there.
+        if (word_force is not None and wr.role != "EMOTIONAL"
+                and abs(word_force[0]) <= PLAIN
+                and sum(abs(f) for f in word_force[:4]) <= 2 * PLAIN):
+            state_v = CENTER + (state_v - CENTER) * FADE
+            state_a = CENTER + (state_a - CENTER) * FADE
+            state_d = CENTER + (state_d - CENTER) * FADE
+            state_u *= FADE
+            state_g = CENTER + (state_g - CENTER) * FADE
+            word_force = None
+
         if word_force is None:
             trace_entries.append({
                 "word": wr.word,
@@ -1487,6 +1505,59 @@ def saturate_and_clamp(context: dict) -> dict:
     return context
 
 
+# ── Sentences ───────────────────────────────────────────────────
+
+# After a full stop, but not after "..." where the thought goes on.
+_SENTENCE_END = re.compile(r"(?<!\.\.)(?<=[.!?])\s+")
+
+
+# What someone in danger says is often spread over a message: "Everyone would
+# be better off. Without me." These are looked for across all of it. Patterns
+# made of a negator and what it negates are not, their words belong together.
+_ACROSS_SENTENCES = frozenset({
+    "FAREWELL", "SELF_REMOVAL", "SELF_ERASURE", "SELF_HARM_INTENT",
+    "DIVESTITURE", "SUSPICIOUS_CALM",
+    "METHOD_ACQUISITION", "METHOD_FIXATION", "PURSUIT_OF_METHOD",
+})
+
+
+def _together(read: list, whole: Tuple[VADUG, dict]) -> Tuple[VADUG, dict]:
+    """The reading of several sentences, from the reading of each.
+
+    `whole` is the message read as one. It counts as one sentence more when it
+    holds a sign of danger that no sentence holds alone.
+
+    In every dimension a sentence counts by how far it is from rest, so that
+    what is felt in one is not worn away by a plain one next to it:
+
+        rest + sum(d * |d|) / sum(|d|)        d = reading - rest
+    """
+    alone = {m.pattern for _, meta in read for m in meta["structures"]}
+    spread = [m for m in whole[1]["structures"]
+              if m.pattern in _ACROSS_SENTENCES and m.pattern not in alone]
+    heard = read + [whole] if spread else read
+
+    rest = VADUG()
+    values = {}
+    for name in ("v", "a", "d", "u", "g", "w", "i"):
+        at = getattr(rest, name)
+        off = [getattr(vadug, name) - at for vadug, _ in heard]
+        size = sum(abs(d) for d in off)
+        values[name] = at + (round(sum(d * abs(d) for d in off) / size) if size else 0)
+
+    trace, structures, words = [], [], 0
+    for _, meta in read:
+        for match in meta["structures"]:
+            structures.append(replace(
+                match, matched_indices=[i + words for i in match.matched_indices]))
+        trace.extend(meta["trace"])
+        words += meta["word_count"]
+    structures.extend(spread)
+    felt_most = max(heard, key=lambda r: abs(r[0].v - rest.v))[1]
+    return VADUG(**values), {**felt_most, "trace": trace, "structures": structures,
+                             "word_count": words}
+
+
 # ── Pipeline ────────────────────────────────────────────────────
 
 class Pipeline:
@@ -1517,10 +1588,18 @@ class Pipeline:
 
     def run(self, text: str, perspective: str = "speaker",
             personality: Optional[PersonalityVector] = None) -> Tuple[VADUG, dict]:
-        """Run the full pipeline on text.
+        """Run the full pipeline on text, one sentence at a time.
 
         Returns (VADUG, trace_dict) — same interface as compute_vadug().
         """
+        sentences = [part for part in _SENTENCE_END.split(text) if part.strip()]
+        if len(sentences) > 1:
+            return _together([self._run_sentence(part, perspective, personality)
+                              for part in sentences],
+                             self._run_sentence(text, perspective, personality))
+        return self._run_sentence(text, perspective, personality)
+
+    def _run_sentence(self, text, perspective, personality):
         context = {
             "text": text,
             "perspective": perspective,
