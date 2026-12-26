@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clanker-vadugwi"
+version = "0.2.0"
+description = "Adaptive template-free VADUGWI semantic conversation runtime"
+readme = "docs/CLANKER_LM.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Jerry Mares"}]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7.0", "coverage>=7.0", "httpx>=0.27,<1", "playwright>=1.55,<2", "build>=1.2"]
+web = ["starlette>=0.40,<1", "uvicorn>=0.30,<1"]
+
+[project.scripts]
+clanker-lm = "clanker_lm.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/deucebucket/clanker"
+Documentation = "https://github.com/deucebucket/clanker/blob/main/docs/CLANKER_LM.md"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["engine*", "clanker_lm*"]
+exclude = ["tests*", "evaluation*"]
+
+[tool.setuptools.package-data]
+"clanker_lm.data" = ["*.json"]
+"clanker_lm.web_assets" = ["*.html", "*.css", "*.js", "*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["engine/tests", "tests"]
+addopts = "-ra"

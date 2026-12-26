@@ -1,5 +1,51 @@
 # Changelog
 
+## Clanker-LM 0.3-alpha development line (2026-09-03 to 2026-09-04)
+
+- Added an isolated deterministic language runtime under `clanker_lm/`; the tuned
+  V8 `engine/` remains unchanged.
+- Replaced whole-sentence response construction with atomic lexemes, abstract
+  grammar operations, runtime morphology, and semantic-plan validation.
+- Added symbolic entity/event memory, typed Q&A, explicit unknown/conflict
+  handling, active lexical learning, live time/date/calculation resolvers,
+  transition-residual learning, and nontextual dialogue trajectory profiles.
+- Expanded the parser through coordination, subordinate relations, relative
+  modifiers, finite attributed content (#86), infinitival control/raising (#88,
+  PR #102), and embedded interrogative attribution (#89, PR #103).
+- Implemented issue #90 on
+  `feature/clanker-lm-gerund-participial-complements`: typed gerund content,
+  aspectual start/stop/continuation, and perception-participial relations with
+  separate matrix/complement events, explicit controller/source/polarity, and
+  fail-closed truth boundaries. Avoidance is `GERUND_CONTENT` + `AVOIDED`.
+- Added version-6 snapshots (backward-compatible loading for versions 1–6),
+  corruption validation, source-qualified Q&A, and compositional realization.
+- Local review gate: `285 passed` in the dedicated suite (including exactly 160
+  generated cases); `2,606 passed, 2 xfailed` repository-wide; `29/29`
+  deterministic acceptance turns; 7 benchmark cases / 29 turns; clean compile
+  and diff checks; no `engine/` or `clanker_engine.py` changes. The two xfails
+  remain the pre-existing V8 `CARETAKER_TRANSFER` and `BROADCAST` gaps.
+- Independent review findings for modality/future boundaries, specificity,
+  provenance, conflict, snapshots, and atomic realization were fixed. Local
+  correctness and truth-boundary reviewers returned ACCEPT with no blockers,
+  and test/code acceptance was clean. Exact-head CI, automated review, and merge
+  evidence are recorded on PR #105 after this changelog commit.
+- Added and privately deployed the Clanker-LM Starlette/Uvicorn web workbench at
+  `https://bazzite.tail85f65f.ts.net:8444/`. The exact allowlisted Tailnet login
+  reaches a loopback-only `127.0.0.1:8765` backend through Tailscale Serve;
+  port 8444 is tailnet only and has no Funnel/public exposure. Browser sessions
+  are isolated and bounded, and each reply shows **Answer**, **Truth**,
+  **Source**, **Certainty**, **Memory**, and **VADUG**. Jerry's live ACL-link
+  report exposed an over-strict cross-site bootstrap rule; `6f3c1bf` permits
+  only user-activated top-level document navigation from same/cross-site links
+  and retains fail-closed iframe/subresource/fetch/non-user behavior. The live
+  retest succeeded. Current exact-tree validation: 88 web tests passed; 2,694
+  full-suite tests passed plus the two expected xfails; benchmark 29/29;
+  compile, JavaScript syntax, diff, and no-engine checks clean. The earlier
+  independent review returned ACCEPT, but final exact-head review is not yet
+  claimed.
+- Full history, invariants, validation, and roadmap are recorded in
+  `docs/CLANKER_LM_CHANGELOG.md` and `docs/CLANKER_LM_DEVLOG.md`.
+
 ## V8.5 (2026-06-11) -- Slang register overhaul
 
 - Vocabulary: 12 net-new slang entries (dope, rad, gnarly, elite, iconic,
@@ -290,4 +336,3 @@ All numbers below re-measured 2026-06-11 against the shipped engine.
 - 90% sarcasm detection via structural inversion
 - 156 engine tests passing
 - Clean repo (clean history)
-

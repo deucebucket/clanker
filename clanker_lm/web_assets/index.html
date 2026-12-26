@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#202522">
+    <title>Clanker-LM · Semantic Workbench</title>
+    <link rel="stylesheet" href="/assets/app.css">
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#composer">Skip to message</a>
+    <div class="shell">
+      <header class="masthead">
+        <a class="brand" href="/" aria-label="Clanker-LM home">
+          <span class="face" aria-hidden="true">
+            <span class="eye"></span><span class="eye"></span><span class="mouth"></span>
+          </span>
+          <span>
+            <strong>Clanker-LM</strong>
+            <small>semantic workbench</small>
+          </span>
+        </a>
+        <div class="masthead-actions">
+          <button id="changelog-open" class="changelog-trigger" type="button" aria-haspopup="dialog" aria-controls="changelog-dialog">
+            <span>Changelog</span>
+            <small id="latest-release-label">Reviewed releases</small>
+          </button>
+          <div class="runtime-state" aria-label="Runtime status">
+            <span class="status-lamp" aria-hidden="true"></span>
+            <span>Local runtime</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="workbench">
+        <section class="conversation" aria-labelledby="conversation-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Conversation 01</p>
+              <h1 id="conversation-title">Reason in the open.</h1>
+            </div>
+            <p class="intro">Each answer keeps its evidence close: status, source, memory revision, and the selected VADUG state.</p>
+          </div>
+
+          <div id="transcript" class="transcript" role="log" aria-live="polite" aria-relevant="additions">
+            <article class="turn turn--system">
+              <p class="speaker">Workbench</p>
+              <div class="bubble">
+                <p>I’m ready. State a fact, ask a question, or start with one of these.</p>
+                <div class="suggestions" aria-label="Example messages">
+                  <button type="button" data-prompt="My sister bought a used Honda yesterday.">Store a fact</button>
+                  <button type="button" data-prompt="Who bought the Honda?">Ask from memory</button>
+                  <button type="button" data-prompt="What time is it?">Use a resolver</button>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <form id="composer" class="composer" novalidate>
+            <label for="message">Message</label>
+            <div class="composer-frame">
+              <textarea id="message" name="message" rows="2" maxlength="4096" placeholder="Tell Clanker something…" required></textarea>
+              <button id="send" class="send" type="submit">
+                <span>Send</span>
+                <span aria-hidden="true">↗</span>
+              </button>
+            </div>
+            <div class="composer-meta">
+              <span id="form-status" role="status">Enter to send · Shift + Enter for a new line</span>
+              <span><output id="message-count" for="message">0</output> / 4096 bytes</span>
+            </div>
+          </form>
+        </section>
+
+        <aside class="sidecar" aria-labelledby="session-title">
+          <div class="sidecar-rule" aria-hidden="true"></div>
+          <p class="eyebrow">Session controls</p>
+          <h2 id="session-title">Memory is browser-bound.</h2>
+          <p>Each browser session has an isolated deterministic runtime. Export it for inspection or reset it to begin cleanly.</p>
+          <dl class="limits">
+            <div><dt>Input ceiling</dt><dd>4 KiB</dd></div>
+            <div><dt>Session</dt><dd>Ephemeral</dd></div>
+            <div><dt>Execution</dt><dd>Single loop</dd></div>
+          </dl>
+          <div class="sidecar-actions">
+            <a id="export" class="button button--quiet is-disabled" href="/api/export" aria-disabled="true">Export state</a>
+            <button id="reset" class="button button--danger" type="button">Reset session</button>
+          </div>
+          <p class="privacy-note"><span aria-hidden="true">◌</span> Replies are generated from structured state; the web layer does not log message bodies.</p>
+        </aside>
+      </main>
+    </div>
+
+    <dialog id="changelog-dialog" class="changelog-dialog" aria-labelledby="changelog-title" aria-describedby="changelog-intro">
+      <div class="changelog-frame">
+        <header class="changelog-heading">
+          <div>
+            <p class="eyebrow">Reviewed release record</p>
+            <h2 id="changelog-title">Current live, then what’s next.</h2>
+            <p id="changelog-intro">The current live release appears first. Pending reviewed releases wait for deployment; older history follows.</p>
+          </div>
+          <button id="changelog-close" class="changelog-close" type="button" aria-label="Close changelog">
+            <span>Close</span><span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <section class="release-specimen" aria-labelledby="deployed-release-title">
+          <p id="deployed-release-title" class="release-specimen__label">Running artifact</p>
+          <dl>
+            <div><dt>Runtime package</dt><dd id="deployed-version">—</dd></div>
+            <div><dt>Runtime build</dt><dd><code id="deployed-build-commit">—</code></dd></div>
+            <div><dt>State</dt><dd id="deployed-state">Loading</dd></div>
+          </dl>
+        </section>
+
+        <div class="changelog-body">
+          <div class="changelog-state">
+            <p id="changelog-status" role="status">Loading reviewed releases…</p>
+            <button id="changelog-retry" class="button button--ink" type="button" hidden>Try again</button>
+          </div>
+          <ol id="release-list" class="release-list" aria-label="Reviewed releases: current live first, then pending and history" aria-busy="true"></ol>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

@@ -231,3 +231,73 @@ README gained a "Live demo" section; CLAUDE.md gained a "Live showcase" note so
 future sessions know the pet exists, runs this engine, and feeds findings back to
 docs/v8_audit_log.md (it's how findings #7-#10 were found). Engine work stays here;
 pet work stays in clanker-pet-space.
+
+---
+
+## 2026-09-04 — Clanker-LM runtime and parser program recorded
+
+The deterministic language-runtime work is now tracked separately from the V8
+engine play-by-play in `docs/CLANKER_LM_DEVLOG.md`, with a release-oriented
+history in `docs/CLANKER_LM_CHANGELOG.md`.
+
+Current state:
+
+- `engine/` remains the tuned V8 affect kernel and was not modified by the
+  Clanker-LM parser deliveries;
+- `clanker_lm/` owns semantic parsing, symbolic memory, evidence binding,
+  active lexical learning, live resolvers, trajectory calibration, atomic
+  realization, and V8-backed candidate ranking;
+- no completed response sentence is stored as a template, including unknown,
+  conflict, probe, and safety responses;
+- finite content complements (#86), infinitival control/raising (#88), and
+  embedded interrogative attribution (#89) are merged;
+- **Proven:** the issue #90 branch now implements typed gerund content,
+  aspectual start/stop/continuation, and perception-participial relations while
+  preserving separate matrix/complement events and attributed truth boundaries;
+- **Proven:** the local branch gate is 285 dedicated passes (including exactly
+  160 generated cases), 2,606 full-suite passes with the same two expected V8
+  xfails, 29/29 deterministic acceptance turns, and 7 benchmark cases / 29
+  turns; compile/diff checks are clean and `engine/`/`clanker_engine.py` are
+  unchanged;
+- **Proven:** local independent correctness and truth-boundary reviewers returned
+  ACCEPT with no blockers after modality/future, specificity, provenance,
+  conflict, snapshot, and atomicity fixes; test/code acceptance was clean;
+- **Unknown:** exact-head CI, automated review, and merge outcome are recorded
+  on PR #105 after this devlog commit and are not predicted here;
+- issues #84 and #90-#101 define the remaining modifier/complement closure
+  program, including held-out evaluation, predicate licensing, realization
+  reverse validation, migration, fuzzing, observability, compatibility,
+  performance, and adversarial attribution tests.
+
+All future bounded parser deliveries must update the dedicated Clanker-LM logs
+before review and preserve the permanent boundaries documented there.
+
+---
+
+## 2026-09-04 — Private Clanker-LM web workbench deployed
+
+The deterministic runtime now has a private browser surface at
+`https://bazzite.tail85f65f.ts.net:8444/`. Tailscale Serve exposes only port
+8444 to the Tailnet and proxies to the loopback application on
+`127.0.0.1:8765`; this workbench has no Funnel/public route. The systemd user
+service is `clanker-lm-web.service`, and deployed access is restricted to the
+exact allowlisted login `jerrymares@gmail.com`.
+
+The interface keeps each browser's runtime memory separate, provides export and
+reset controls, and places **Answer**, **Truth**, **Source**, **Certainty**,
+**Memory**, and **VADUG** beside every reply. Secure cookie attributes, origin
+and identity gates, session/rate/turn/byte limits, fail-closed capacity,
+security headers, and message-body log exclusion keep the surface bounded.
+
+Jerry's live ACL-link report found that the original cross-site shell rule also
+blocked a legitimate clicked link. Commit `6f3c1bf` now allows only
+user-activated top-level document navigation from same/cross-site sources;
+iframe, subresource, fetch/CORS, and non-user cross-site attempts remain
+fail-closed. The service was restarted and the live ACL-link retest succeeded.
+
+Validation on the current exact tree is 88 web tests passed, 2,694 full-suite
+tests passed with two expected xfails, and 29/29 deterministic benchmark turns.
+The compile, JavaScript syntax, diff, and no-engine checks are clean. An
+independent web reviewer returned ACCEPT before the rebase and before `6f3c1bf`;
+final exact-head independent review is not yet claimed. Run, verification, and
+rollback commands are documented in `docs/CLANKER_LM_WEB.md`.
