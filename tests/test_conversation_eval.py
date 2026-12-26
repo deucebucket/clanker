@@ -1688,7 +1688,12 @@ def test_report_provenance_resources_and_failure_membership_fail_closed(
     forged["modes"]["sentence_only"]["latency"]["observations"].sort(
         key=lambda item: (item["domain"], item["conversation_id"], item["turn_id"])
     )
-    with pytest.raises(CorpusIntegrityError, match="resource/latency population"):
+    # Before Python 3.12 a sum of floats depends on their order, so moving an
+    # observation can change the total and be refused for that first.
+    with pytest.raises(
+        CorpusIntegrityError,
+        match="resource/latency population|sufficient-stat observations",
+    ):
         _validate_aggregate_artifacts(forged, failures, conversations)
 
     if failures:
