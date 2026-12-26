@@ -76,7 +76,7 @@ def test_manifest_has_frozen_whole_conversation_corpus():
     manifest = load_manifest()
     heldout = manifest["splits"]["heldout"]
     development = manifest["splits"]["development"]
-    assert manifest["baseline_code_commit"] == "5e0c7c4ab60966e39bcf10fd4c4c57aad3625cd1"
+    assert manifest["baseline_code_commit"] == "4270c092ba361d438bec93c6068c9a5a34e70eac"
     assert heldout["turn_count"] >= 500
     assert development["turn_count"] >= 60
     assert heldout["domain_turns"] == {
@@ -2356,7 +2356,7 @@ def test_baseline_is_aggregate_only_and_exact_post_113():
     if not report_path.with_suffix(".current").exists():
         pytest.skip("baseline is published only after the immutable core is accepted")
     report, failures, generation_dir = load_published_artifacts(report_path)
-    assert report["production_code_commit"] == "5e0c7c4ab60966e39bcf10fd4c4c57aad3625cd1"
+    assert report["production_code_commit"] == "4270c092ba361d438bec93c6068c9a5a34e70eac"
     assert set(report["modes"]) == {"sentence_only", "stateful", "transition_corrected"}
     assert report["development_correction_bundle"]["lookup_store_unchanged"] is True
     subprocess.run(
