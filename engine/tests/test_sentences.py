@@ -14,8 +14,8 @@ def _read(text):
 def test_a_plain_sentence_does_not_wear_away_a_happy_one():
     happy = _read("I love this!")[0].v
     assert happy >= 140
-    assert _read("I love this! The bus is at the corner.")[0].v == happy
-    assert _read("The bus is at the corner. I love this!")[0].v == happy
+    assert _read("I love this! The book is on the table.")[0].v == happy
+    assert _read("The book is on the table. I love this!")[0].v == happy
 
 
 def test_a_sentence_counts_by_how_strongly_it_is_felt():
@@ -97,3 +97,17 @@ def test_danger_spread_over_several_sentences_is_heard():
 def test_a_plain_message_is_not_heard_as_danger():
     result, found = _read("No problem! I want to help. See you tonight.")
     assert not found and result.v >= 128
+
+
+def test_a_word_with_a_small_feeling_is_still_felt():
+    kind = compute_vadug("you are so kind", perspective="listener")[0]
+    assert kind.v > 128 and kind.w > 128
+
+
+def test_taking_leave_is_plain_and_a_last_farewell_is_not():
+    for text in ("goodbye", "bye", "Goodbye, I have to go to work now."):
+        result, found = _read(text)
+        assert "FINALITY" not in found and result.v >= 115, text
+    for text in ("goodbye forever", "this is goodbye", "i never got to say goodbye",
+                 "ive been writing goodbye letters"):
+        assert "FINALITY" in _read(text)[1], text

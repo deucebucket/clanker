@@ -400,6 +400,21 @@ class StructureDetector:
         if not finality_indices:
             return None
 
+        # Taking leave is how talks end. It is a closing frame only with a
+        # weight beside it: leaving everyone, for good, or in pain.
+        _LEAVE = {"goodbye", "goodbyes", "bye", "farewell"}
+        if all(roles[i].word in _LEAVE for i in finality_indices):
+            weighed = any(
+                r.word in _BLANKET_WORDS
+                or r.word in ("forever", "world", "cruel", "never", "this", "say",
+                              "said", "saying", "note", "notes", "letter",
+                              "letters", "sorry")
+                or (r.role == "EMOTIONAL" and r.word not in _LEAVE
+                    and r.force and r.force[0] < -15)
+                for r in roles)
+            if not weighed:
+                return None
+
         # Exclude achievement contexts: "I finished" = completed, not closing
         achievement_words = {"finished", "completed", "accomplished", "graduated"}
         if any(r.word in achievement_words for r in roles if r.role == "FINALITY"):

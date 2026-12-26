@@ -902,18 +902,13 @@ def accumulate_forces(context: dict) -> dict:
                     and abs(word_force[4]) <= 5):
                 word_force = None
 
-        # A plain word has nothing to say about the feeling, so it only lets
-        # it fade a little. Pulling it to rest like a counter-force would let
-        # "the" and "that" wear away what "happy" put there.
-        if (word_force is not None and wr.role != "EMOTIONAL"
-                and abs(word_force[0]) <= PLAIN
-                and sum(abs(f) for f in word_force[:4]) <= 2 * PLAIN):
-            state_v = CENTER + (state_v - CENTER) * FADE
-            state_a = CENTER + (state_a - CENTER) * FADE
-            state_d = CENTER + (state_d - CENTER) * FADE
-            state_u *= FADE
-            state_g = CENTER + (state_g - CENTER) * FADE
-            word_force = None
+        # A plain word has little to say about the feeling, so it lets it fade
+        # a little and adds its own small push. Pulling it to rest like a
+        # counter-force would let "the" and "that" wear away what "happy" put
+        # there.
+        plain = (word_force is not None and wr.role != "EMOTIONAL"
+                 and abs(word_force[0]) <= PLAIN
+                 and sum(abs(f) for f in word_force[:4]) <= 2 * PLAIN)
 
         if word_force is None:
             trace_entries.append({
@@ -1048,14 +1043,23 @@ def accumulate_forces(context: dict) -> dict:
 
         m_eff = max(M_MIN, min(M_MAX, m_eff))
 
+        # The blend pulls to rest by more than a plain word should.
+        spare = [0.0] * 5
+        if plain:
+            spare = [(state_v - CENTER) * (FADE - m_v),
+                     (state_a - CENTER) * (FADE - m_eff),
+                     (state_d - CENTER) * (FADE - m_eff),
+                     state_u * (FADE - M_BASE),
+                     (state_g - CENTER) * (FADE - M_BASE)]
+
         inv_m_v = 1.0 - m_v
         inv_m = 1.0 - m_eff
         inv_m_base = 1.0 - M_BASE
-        state_v = state_v * m_v + target_v * inv_m_v + push_v
-        state_a = state_a * m_eff + target_a * inv_m + push_a
-        state_d = state_d * m_eff + target_d * inv_m + push_d
-        state_u = state_u * M_BASE + target_u * inv_m_base + push_u
-        state_g = state_g * M_BASE + target_g * inv_m_base + push_g
+        state_v = state_v * m_v + target_v * inv_m_v + push_v + spare[0]
+        state_a = state_a * m_eff + target_a * inv_m + push_a + spare[1]
+        state_d = state_d * m_eff + target_d * inv_m + push_d + spare[2]
+        state_u = state_u * M_BASE + target_u * inv_m_base + push_u + spare[3]
+        state_g = state_g * M_BASE + target_g * inv_m_base + push_g + spare[4]
 
         # W (self-worth): valence routed through attribution (Board 2).
         # R answers "how much of this force's valence is about MY worth?"

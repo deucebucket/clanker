@@ -188,12 +188,12 @@ V = V_prev * m_eff + target_V * (1 - m_eff) + push
 
 ### Plain Words
 
-A word with next to no force of its own (`|dV| <= 8` and
-`|dV|+|dA|+|dD|+|dU| <= 16`, and not EMOTIONAL) is not a counter-force. It lets
-the feeling fade a little and pushes nowhere:
+A word with little force of its own (`|dV| <= 8` and `|dV|+|dA|+|dD|+|dU| <= 16`,
+and not EMOTIONAL) is not a counter-force. It lets the feeling fade a little and
+adds its own small push:
 
 ```
-state = rest + (state - rest) * 0.75
+state = rest + (state - rest) * 0.75 + (target - rest) * (1 - momentum) + push
 ```
 
 The 0.75 was chosen in a sweep from 0.557 to 1.0: slower fades scored the same on

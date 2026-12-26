@@ -88,18 +88,18 @@ All measured 2026-06-11 against the current engine.
 | Metric | Value |
 |--------|-------|
 | Ground truth (developer-verified, 41 sentences) | 40/41 (97.6%) |
-| Everyday remarks (537 graded blind by a local model, never tuned on) | 296/537 (55.1%) |
+| Everyday remarks (610 graded blind by a local model, never tuned on) | 335/610 (54.9%) |
 | Stress test (275 real sentences, 11 categories) | 268/275 (97.5%) |
 | Crisis recall | 49/51 (96.1%) |
 | Crisis false positive (safe + dark humor + metaphor) | 0/75 (0.0%) |
-| Held-out probes v1 (45 sentences, never tuned on) | 28/45 (62.2%) |
+| Held-out probes v1 (45 sentences, never tuned on) | 29/45 (64.4%) |
 | Held-out probes v2 (373 council-graded, sealed) | 154/373 (41.3%) |
 | SST-2 validation (872 sentences, default constants) | 542/872 (62.2%) |
 | Throughput (real corpora: Twitch, novels, philosophy) | 520-1,320 sentences/sec, on a busy machine |
 | Latency (conversational sentences, single core) | 0.45ms per sentence (~2,200/sec) |
 | Vocabulary | 4,563 curated words + 3,745 from human ratings (VADER) |
 | Structural patterns | 68 |
-| Tests | 626 (+2 xfail) |
+| Tests | 628 (+2 xfail) |
 | Engine size | 880 KB, 17,871 lines, stdlib only |
 
 Truth labels for ambiguous sentences come from a consensus of 4 frontier AI models (Gemini, Claude Opus, GPT-4, Grok).
