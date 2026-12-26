@@ -78,6 +78,17 @@ class TestIntentAgency:
         r = _vadug("im going to the store")
         assert r.i < 160, f"I={r.i} should stay neutral for destinations"
 
+    def test_a_thing_that_is_what_it_is_reads_as_resigned(self):
+        for text in ["It is what it is.", "it is, what it is", "It's what it is",
+                     "i lost but it is what it is", "He is what he is.",
+                     "it was what it was"]:
+            r = _vadug(text)
+            assert r.i <= 64, f"I={r.i} should read resigned: {text!r}"
+        for text in ["What is it?", "It is.", "I know what it is.",
+                     "I am what I am.", "is it what it is"]:
+            r = _vadug(text)
+            assert r.i > 64, f"I={r.i} should not read resigned: {text!r}"
+
     def test_negated_give_up_not_futility(self):
         """'didnt give up' is perseverance — must not sink I."""
         r = _vadug("she didnt give up on me")

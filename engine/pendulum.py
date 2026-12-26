@@ -15,7 +15,7 @@ from math import tanh, exp, log
 from typing import List, Optional, Tuple
 
 from .shared import VADUG, PersonalityVector
-from .word_classifier import WordRole, classify_sentence, _clean
+from .word_classifier import WordRole, classify_sentence, _clean, TIME_WORDS
 from .proximity import proximity_coefficient
 from .vocabulary import VOCABULARY
 from .structures import StructureDetector, StructureMatch
@@ -1465,6 +1465,10 @@ def saturate_and_clamp(context: dict) -> dict:
         w=int(round(max(0, min(255, state_w)))),
         i=state_i,
     )
+
+    for entry in context.get("trace_entries", []):
+        if entry["role"] == "NEUTRAL" and _clean(entry["word"] or "") in TIME_WORDS:
+            entry["role"] = "TEMPORAL"
 
     trace_dict = {
         "trace": context.get("trace_entries", []),
