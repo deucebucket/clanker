@@ -50,7 +50,7 @@ Four processing layers run in sequence:
 
 1. **Word Classification** -- each word is assigned structural roles (SELF_REF, EMOTIONAL, NEGATOR, AMPLIFIER, CONNECTOR, CHOPPER, etc.)
 2. **Proximity Weighting** -- nearby words influence each other with exponential decay (0.90x per word of distance)
-3. **Structure Detection** -- 66 chess-like patterns detected from role sequences
+3. **Structure Detection** -- 68 chess-like patterns detected from role sequences
 4. **Physics** -- 9-stage pipeline: tokenize, classify, interpret context, coefficients, accumulate forces, structure adjustment, W-V coupling, personality, tanh saturation
 
 Additional systems:
@@ -88,17 +88,18 @@ All measured 2026-06-11 against the current engine.
 | Metric | Value |
 |--------|-------|
 | Ground truth (developer-verified, 41 sentences) | 40/41 (97.6%) |
-| Stress test (275 real sentences, 11 categories) | 271/275 (98.5%) |
+| Everyday remarks (537 graded blind by a local model, never tuned on) | 296/537 (55.1%) |
+| Stress test (275 real sentences, 11 categories) | 268/275 (97.5%) |
 | Crisis recall | 49/51 (96.1%) |
 | Crisis false positive (safe + dark humor + metaphor) | 0/75 (0.0%) |
 | Held-out probes v1 (45 sentences, never tuned on) | 28/45 (62.2%) |
 | Held-out probes v2 (373 council-graded, sealed) | 154/373 (41.3%) |
 | SST-2 validation (872 sentences, default constants) | 542/872 (62.2%) |
-| Throughput (real corpora: Twitch, novels, philosophy) | 1,000-2,450 sentences/sec |
+| Throughput (real corpora: Twitch, novels, philosophy) | 520-1,320 sentences/sec, on a busy machine |
 | Latency (conversational sentences, single core) | 0.45ms per sentence (~2,200/sec) |
-| Vocabulary | 4,563 curated words |
-| Structural patterns | 66 |
-| Tests | 333 (+2 xfail) |
+| Vocabulary | 4,563 curated words + 3,745 from human ratings (VADER) |
+| Structural patterns | 68 |
+| Tests | 626 (+2 xfail) |
 | Engine size | 880 KB, 17,871 lines, stdlib only |
 
 Truth labels for ambiguous sentences come from a consensus of 4 frontier AI models (Gemini, Claude Opus, GPT-4, Grok).
@@ -147,10 +148,11 @@ engine/              V8 engine
   pendulum.py          Physics layer -- 9-stage pipeline
   word_classifier.py   Structural role classification
   proximity.py         Proximity field computation
-  structures.py        Pattern detection (66 patterns)
+  structures.py        Pattern detection (68 patterns)
   solver.py            Bidirectional A+B=C solver
   force_flow.py        WHO does WHAT to WHOM; W attribution, I agency axis
   forces_curated.py    4,563 word force tuples (dv,da,dd,du,dg)
+  forces_rated.py      3,745 words rated by people, for what the curated set lacks
   crisis.py            Crisis detection (0.0-1.0 gradient)
   phase.py             SOLID/LIQUID/NEUTRALIZED/GAS word states
   anomaly.py           Anomaly detection (4 detectors)

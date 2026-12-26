@@ -292,6 +292,8 @@ class StructureDetector:
             self._self_harm_intent,
             self._existential_negation,
             self._social_nullity,
+            self._refusal,
+            self._at_a_loss,
             self._rhetorical_hopelessness,
             self._passive_resignation,
             self._atmospheric_grief,
@@ -2077,10 +2079,13 @@ class StructureDetector:
         return None
 
     def _social_nullity(self, roles: List[WordRole]) -> Optional[StructureMatch]:
-        """Nobody/negator + social verb + SELF_REF = social erasure.
+        """Nobody, or others who do not, + social verb + SELF_REF = erasure.
 
         "nobody would miss me" "no one cares about me"
         "the world doesnt need me" "nobody would even notice"
+
+        It matters who does it to whom. "they dont need me" erases the
+        speaker. "i dont need them" does not, nor does "i dont know".
 
         When the negator IS a null-subject word (nobody, nothing, no one),
         SELF_REF is implied -- the speaker is the one not being noticed/missed.
@@ -2088,6 +2093,7 @@ class StructureDetector:
         """
         _SOCIAL_VERBS = frozenset({
             "miss", "care", "cares", "need", "needs", "want", "wants",
+            "wanted", "needed", "cared", "loved", "noticed",
             "notice", "love", "loves", "remember", "know", "knows",
             "see", "sees", "hear", "hears",
             "like", "likes", "liked", "believe", "believes",
@@ -2100,39 +2106,114 @@ class StructureDetector:
         _NULL_SUBJECTS = frozenset({"nobody", "noone", "nothing"})
         # Hedge amplifiers that STRENGTHEN nullity (opposite of usual dampening)
         _NULLITY_AMPS = frozenset({"even", "ever", "really", "truly"})
+        _OBJECT_SELF = frozenset({"me", "myself", "mine", "my", "im", "i"})
 
-        has_self = any(r.role == "SELF_REF" for r in roles)
-        has_negator = any(r.role == "NEGATOR" for r in roles)
-        has_null_subject = any(r.word in _NULL_SUBJECTS for r in roles)
+        words = [r.word for r in roles]
+        has_amp = any(w in _NULLITY_AMPS for w in words)
+        for vi, word in enumerate(words):
+            if word not in _SOCIAL_VERBS:
+                continue
+            before = range(max(0, vi - 5), vi)
+            null = [i for i in before if words[i] in _NULL_SUBJECTS
+                    or (words[i] == "no" and words[i + 1] == "one")]
+            negated = [i for i in before if roles[i].role == "NEGATOR"]
+            # The nearest subject to the left does the verb. Left of the
+            # negator it can also be a noun the engine has no role for.
+            subject = next((i for i in reversed(before)
+                            if roles[i].role in ("SELF_REF", "OTHER_REF",
+                                                 "RELATION_REF")), None)
+            by_self = subject is not None and roles[subject].role == "SELF_REF"
+            done_to = next((i for i in range(vi + 1, min(vi + 3, len(roles)))
+                            if roles[i].role == "SELF_REF"
+                            and words[i] in _OBJECT_SELF), None)
+            # "nobody cares" is about the speaker without saying so. "nobody
+            # knows" and "nobody wants to go" are not.
+            says_who = word in ("know", "knows", "want", "wants", "wanted",
+                                "see", "sees", "hear", "hears",
+                                "believe", "believes")
+            if null and not by_self and (done_to is not None or not says_who):
+                at = null[-1]
+            elif negated and not by_self and done_to is not None:
+                at = negated[-1]
+            else:
+                continue
+            return StructureMatch(
+                pattern="SOCIAL_NULLITY",
+                confidence=0.95 if has_amp else 0.85,
+                matched_indices=sorted({at, vi} | ({done_to} if done_to else set())),
+                description="Social erasure: nobody + social verb + self",
+                # "nobody" also turns "care" around word by word, as if not
+                # being cared for were good news. This takes that back.
+                v_weight=-55.0 if null else -40.0,
+                d_weight=-20.0, u_weight=15.0,
+                g_weight=35.0, w_weight=-45.0,
+            )
+        return None
 
-        # Fire if: (SELF_REF + NEGATOR) OR (null-subject word as negator)
-        if not has_negator:
-            return None
-        if not has_self and not has_null_subject:
-            return None
+    def _refusal(self, roles: List[WordRole]) -> Optional[StructureMatch]:
+        """SELF_REF + negator + wanting or liking = turning something down.
 
-        social_idx = [i for i, r in enumerate(roles) if r.word in _SOCIAL_VERBS]
-        if not social_idx:
-            return None
-        negator_idx = [i for i, r in enumerate(roles) if r.role == "NEGATOR"]
-        self_idx = [i for i, r in enumerate(roles) if r.role == "SELF_REF"]
+        "i dont want that" "i dont like onions" -- mild, and about the thing.
+        "i never want to see your face again" is said to be rid of someone.
+        "i cant wait" "i dont mind" turn nothing down.
+        """
+        words = [r.word for r in roles]
+        for vi, word in enumerate(words):
+            if word not in ("want", "like", "love", "need", "trust", "believe"):
+                continue
+            before = range(max(0, vi - 4), vi)
+            if not any(roles[i].role == "SELF_REF" for i in before):
+                continue
+            negated = [i for i in before if roles[i].role == "NEGATOR"]
+            if not negated:
+                continue
+            rid = ("again" in words[vi:] or "anymore" in words[vi:]) and any(
+                r.role == "OTHER_REF" for r in roles[vi:])
+            return StructureMatch(
+                pattern="DIRECTED_DISMISSAL" if rid else "REFUSAL",
+                confidence=0.75,
+                matched_indices=[negated[-1], vi],
+                description="Rid of someone" if rid else "Turning something down",
+                v_weight=-40.0 if rid else -13.0,
+                d_weight=15.0 if rid else 0.0,
+            )
+        return None
 
-        # "even" amplifies nullity strength
-        has_amp = any(r.word in _NULLITY_AMPS for r in roles)
-        amp_boost = 0.10 if has_amp else 0.0
+    def _at_a_loss(self, roles: List[WordRole]) -> Optional[StructureMatch]:
+        """SELF_REF + negator + know + a question about one's own doing.
 
-        for ni in negator_idx:
-            for si in social_idx:
-                if abs(ni - si) <= 5:
-                    conf = min(0.95, 0.85 + amp_boost)
-                    return StructureMatch(
-                        pattern="SOCIAL_NULLITY",
-                        confidence=conf,
-                        matched_indices=sorted({ni, si} | set(self_idx[:1])),
-                        description="Social erasure: nobody + social verb + self",
-                        v_weight=-40.0, d_weight=-20.0, u_weight=15.0,
-                        g_weight=35.0, w_weight=-45.0,
-                    )
+        "i dont know what to do" "i dont even know what i did wrong"
+        "i dont know why i try" -- lost, not merely short of a fact.
+        "i dont know what time it is" is about the time, and stays plain.
+        """
+        words = [r.word for r in roles]
+        for ki, word in enumerate(words):
+            if word != "know":
+                continue
+            before = range(max(0, ki - 4), ki)
+            if not any(roles[i].role == "SELF_REF" for i in before):
+                continue
+            negated = [i for i in before if roles[i].role == "NEGATOR"]
+            after = words[ki + 1:ki + 3]
+            if not negated or len(after) < 2:
+                continue
+            if after[0] not in ("what", "why", "how", "where", "who", "if"):
+                continue
+            own_doing = after[1] == "to" or roles[ki + 2].role == "SELF_REF"
+            if not own_doing:
+                continue
+            at_the_end = "even" in words[:ki] or any(
+                w in ("anymore", "myself") for w in words[ki:])
+            return StructureMatch(
+                pattern="AT_A_LOSS",
+                confidence=0.8,
+                matched_indices=[negated[-1], ki, ki + 1, ki + 2],
+                description="Not knowing what to do or why",
+                v_weight=-45.0 if at_the_end else -22.0,
+                d_weight=-30.0 if at_the_end else -15.0,
+                u_weight=10.0 if at_the_end else 0.0,
+                w_weight=-25.0 if at_the_end else -8.0,
+            )
         return None
 
     def _grief_loss(self, roles: List[WordRole]) -> Optional[StructureMatch]:
@@ -4049,7 +4130,7 @@ class StructureDetector:
                 confidence=0.65,
                 matched_indices=idx,
                 description="Grief avoidance",
-                v_weight=-20.0, d_weight=-10.0,
+                v_weight=-25.0, d_weight=-10.0,
                 u_weight=0.0, g_weight=-10.0,
                 w_weight=-5.0,
             )
