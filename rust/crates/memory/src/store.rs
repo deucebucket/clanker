@@ -18,7 +18,7 @@ use crate::web::{tokenize, Web, WordId};
 /// What a weights file starts with, before the digit of its version.
 const MAGIC: &[u8; 7] = b"CLKWTS0";
 /// The version written. Every one from [`OLDEST`] on can be read.
-const VERSION: u8 = 7;
+const VERSION: u8 = 8;
 const OLDEST: u8 = 4;
 /// Intent is not a feeling a word carries.
 const FEELING: Raw = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0];
@@ -362,7 +362,7 @@ impl MemoryStore {
         let names = &self.all.names;
         self.all
             .voice
-            .reply(earlier, before.0, before.1, text, names);
+            .reply(earlier, before.0, before.1, text, reading.felt, names);
         self.all.manner.learn(before.1, reading.felt);
     }
 
@@ -388,7 +388,7 @@ impl MemoryStore {
             if let Some((said, read)) = answering {
                 weights
                     .voice
-                    .reply(earlier, said, read, text, &weights.names);
+                    .reply(earlier, said, read, text, reading.felt, &weights.names);
                 weights.manner.learn(read, reading.felt);
             }
             weights.told(who, earlier, text, after);
@@ -681,6 +681,13 @@ impl MemoryStore {
         self.all.voice.taught(&self.moment(cue, &pull), reply)
     }
 
+    /// How well the words of a reply suit the feeling of `cue`, by the
+    /// feelings they have answered before.
+    pub fn attuned(&self, cue: &Cue<'_>, reply: &str) -> f64 {
+        let pull = HashMap::new();
+        self.all.voice.attuned(&self.moment(cue, &pull), reply)
+    }
+
     /// Learn from marks on several replies to one remark. `worth` is what
     /// each is worth by everything else that is weighed, and `rate` how much
     /// one lesson changes. Returns how much more, or less, often each should
@@ -699,6 +706,13 @@ impl MemoryStore {
         let words = self.all.voice.words();
         self.fresh.voice.learn(&changes, Some(words));
         moves
+    }
+
+    /// How worn a reply is: how often its most worn sentence would have come
+    /// up by itself in everything heard, by logarithm.
+    pub fn worn(&self, cue: &Cue<'_>, reply: &str) -> f64 {
+        let pull = HashMap::new();
+        self.all.voice.worn(&self.moment(cue, &pull), reply)
     }
 
     /// How well a finished reply answers `cue` as a whole.

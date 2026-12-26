@@ -401,3 +401,61 @@ fn what_a_tutor_marks_wrong_is_said_no_more_on_any_remark() {
     mind.tutor(&lessons(1), 60).unwrap();
     better(&mut mind, 1);
 }
+
+/// The same two answers, after two kinds of remark, heard equally often
+/// after both. Which is right depends on what was said, and a tutor's marks
+/// have to teach just that, for remarks the tutor never saw too, and it has
+/// to last through a restart.
+#[test]
+fn what_is_right_after_one_remark_can_be_wrong_after_another() {
+    let places = [
+        "harbour", "mill", "bridge", "market", "tower", "forest", "island", "castle", "tunnel",
+        "valley", "orchard", "museum", "stable", "chapel", "quarry", "meadow", "library", "bakery",
+        "station", "theatre",
+    ];
+    let answers = ["That sounds lovely.", "That sounds gravel."];
+    let remarks = |place: &str| {
+        [
+            format!("I walked to the {place}."),
+            format!("You painted your {place}."),
+        ]
+    };
+    let mut talk = String::new();
+    for round in 0..10 {
+        for remark in places.iter().flat_map(|p| remarks(p)) {
+            let (one, other) = (answers[round % 2], answers[1 - round % 2]);
+            talk += &format!("{remark}\n{one}\n\n{remark}\n{other}\n\n");
+        }
+    }
+    let path = fresh("tutor-both.words");
+    let mut mind = open(&path, Disposition::EVEN, false);
+    mind.overhear_all(&repo(), &talk, 4).unwrap();
+    let mut marked = Vec::new();
+    for place in &places[..10] {
+        for (good, remark) in remarks(place).iter().enumerate() {
+            let (right, wrong) = (answers[good], answers[1 - good]);
+            marked.push(format!("{remark}\n* {right}\n- {wrong}\n"));
+        }
+    }
+    let lessons = Lesson::parse(&marked.join("\n"));
+    assert_eq!(mind.tutor(&lessons, 20).unwrap(), 20);
+    let check = |mind: &mut Mind<EngineProcess>, when: &str| {
+        for (n, place) in places[10..].iter().enumerate() {
+            for (good, remark) in remarks(place).iter().enumerate() {
+                let who = format!("visitor{when}{good}{n}");
+                let reply = mind.hear(&who, remark).unwrap();
+                let taught = |a: &str| {
+                    let draft = reply.drafts.iter().find(|d| d.text == a);
+                    draft
+                        .unwrap_or_else(|| panic!("{a} {:?}", reply.drafts))
+                        .taught
+                };
+                let gap = taught(answers[good]) - taught(answers[1 - good]);
+                assert!(gap > 0.1, "{when} {remark} {gap}");
+            }
+        }
+    };
+    check(&mut mind, "before");
+    mind.close().unwrap();
+    check(&mut open(&path, Disposition::EVEN, false), "after");
+}

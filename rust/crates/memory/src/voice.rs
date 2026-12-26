@@ -22,6 +22,7 @@ use crate::codec::{Pack, Unpack};
 use crate::manner::band;
 use crate::passages::full_stop_ends;
 use crate::shape::{Before, Kind as Sort, Shape, Used, OWN_KIND, SORTABLE};
+use crate::tone::Tone;
 use crate::web::is_small;
 
 type Token = u32;
@@ -74,6 +75,15 @@ const FORGET: f64 = 0.02;
 /// How often a reply that fits should be chosen, against one that also shows
 /// it was listening.
 const MERELY_GOOD: f64 = 0.3;
+/// How much what was taught of a word after the words of a remark counts
+/// against what was taught of the word alone.
+const LISTENED: f64 = 1.5;
+/// Pretended meetings when a word is judged by the feelings it answers.
+const ANSWERS_DOUBT: f64 = 30.0;
+/// Pretended meetings when a word is judged by the feelings it draws.
+const DRAWS_DOUBT: f64 = 60.0;
+/// Times a word must have answered something before its tone means anything.
+const TONE_LEAST: u32 = 8;
 /// What a word loses for being crossed out.
 const CROSSED: f64 = 0.1;
 
@@ -146,6 +156,9 @@ pub struct Fluency {
     /// How much it counts, while a sentence is built, how replies with these
     /// words and joins went over.
     pub taught: f64,
+    /// How much it counts, while a sentence is built, that its words suit
+    /// the feeling of the remark.
+    pub tone: f64,
 }
 
 /// One of several replies to the same remark, marked.
@@ -177,6 +190,7 @@ impl Default for Fluency {
             picked: 0.5,
             earlier: 0.35,
             taught: 1.0,
+            tone: 0.0,
         }
     }
 }
@@ -290,9 +304,37 @@ pub(crate) struct Voice {
     paired: Vec<((Token, Token), u32)>,
     /// How replies went over that held each word (under [`ALONE`]) or join.
     taught: HashMap<(Token, Token), f32>,
+    /// The same for a word of a reply after a word of the remark.
+    listened: HashMap<Token, BTreeMap<Token, f32>>,
+    /// The feelings each word answers and those it draws, and of all words.
+    tones: Vec<[Tone; 2]>,
+    usual_tones: [Tone; 2],
     /// The kinds of words, and which follow which.
     pub shape: Shape,
     pub fluency: Fluency,
+}
+
+/// The first of a word's two tones: the feelings it answers.
+const ANSWERED: usize = 0;
+/// The second: the feelings it draws.
+const DREW: usize = 1;
+
+/// What a remark comes to for whoever answers it.
+struct Heard {
+    words: BTreeSet<Token>,
+    /// What was taught of each word of a reply after the words of it.
+    calls_for: HashMap<Token, f64>,
+    /// How glad or sorry it is, by how it reads and by how people have
+    /// answered its words: about 1 for a hundred points of valence.
+    glad: f64,
+}
+
+/// What marks on replies change: what was taught of words and joins, and of
+/// words after words of the remark.
+#[derive(Default)]
+pub(crate) struct Changes {
+    makings: Vec<(Token, Token, f32)>,
+    listened: Vec<(Token, Token, f32)>,
 }
 
 /// What a reply is being put together for.
@@ -489,6 +531,7 @@ impl Voice {
         before: &str,
         felt: Vadugwi,
         text: &str,
+        reads: Vadugwi,
         names: &Names,
     ) {
         let value = given(before, names);
@@ -530,8 +573,15 @@ impl Voice {
             }
         }
         self.replies += 1;
+        self.tones.resize(self.words.len(), Default::default());
         for &token in &used {
             self.used[token as usize] += 1;
+            self.tones[token as usize][ANSWERED].add(felt);
+            self.usual_tones[ANSWERED].add(felt);
+        }
+        for token in self.spoken(before) {
+            self.tones[token as usize][DREW].add(reads);
+            self.usual_tones[DREW].add(reads);
         }
         for pair in beside {
             let pair = self.pair(pair);
@@ -547,6 +597,14 @@ impl Voice {
                 *answers.entry(token).or_default() += 1;
             }
         }
+    }
+
+    /// The words of a text that it knows, each once.
+    fn spoken(&self, text: &str) -> BTreeSet<Token> {
+        let words = parse(text).into_iter().flat_map(|(words, _)| words);
+        words
+            .filter_map(|w| self.ids.get(&w.low).copied())
+            .collect()
     }
 
     /// The number a pair goes by as an answer.
@@ -915,6 +973,19 @@ impl Voice {
         for (&(a, b), w) in &other.taught {
             *self.taught.entry((to(a), to(b))).or_default() += w;
         }
+        for (&a, after) in &other.listened {
+            let held = self.listened.entry(to(a)).or_default();
+            for (&t, w) in after {
+                *held.entry(to(t)).or_default() += w;
+            }
+        }
+        self.tones.resize(self.words.len(), Default::default());
+        for (n, tones) in other.tones.iter().enumerate() {
+            let held = &mut self.tones[ids[n] as usize];
+            held.iter_mut().zip(tones).for_each(|(a, b)| a.absorb(b));
+        }
+        let usual = self.usual_tones.iter_mut().zip(&other.usual_tones);
+        usual.for_each(|(a, b)| a.absorb(b));
         for (&c, n) in &other.cues {
             *self.cues.entry(cue(c)).or_default() += n;
         }
@@ -1000,6 +1071,16 @@ impl Voice {
             out.u32(b);
             out.f32s(&[w]);
         });
+        out.table(&self.listened, |out, a, after| {
+            out.u32(a);
+            out.u32(after.len() as u32);
+            for (&token, &w) in after {
+                out.u32(token);
+                out.f32s(&[w]);
+            }
+        });
+        out.u32(self.tones.len() as u32);
+        self.tones.iter().flatten().for_each(|t| t.pack(out));
     }
 
     fn pack_pairs(&self, out: &mut Pack) {
@@ -1012,7 +1093,8 @@ impl Voice {
     }
 
     /// Files before version 5 have no ties to later words, before 6 no kinds
-    /// of words and no pairs that answer, and before 7 nothing taught.
+    /// of words and no pairs that answer, before 7 nothing taught, and before
+    /// 8 no tones and nothing taught of words after words.
     pub fn unpack(from: &mut Unpack<'_>, version: u8) -> Option<Self> {
         let (far, shape) = (version >= 5, version >= 6);
         let mut voice = Self::default();
@@ -1123,6 +1205,27 @@ impl Voice {
                     return None;
                 }
                 voice.taught.insert((a, b), w);
+            }
+        }
+        if version >= 8 {
+            for _ in 0..from.u32()? {
+                let a = known(from.u32()?)?;
+                let mut after = BTreeMap::new();
+                for _ in 0..from.u32()? {
+                    let (token, [w]) = (known(from.u32()?)?, from.f32s()?);
+                    if !w.is_finite() {
+                        return None;
+                    }
+                    after.insert(token, w);
+                }
+                voice.listened.insert(a, after);
+            }
+            for n in 0..from.u32()? {
+                known(n)?;
+                let tones = [Tone::unpack(from)?, Tone::unpack(from)?];
+                let usual = voice.usual_tones.iter_mut().zip(&tones);
+                usual.for_each(|(a, b)| a.absorb(b));
+                voice.tones.push(tones);
             }
         }
         Some(voice)
@@ -1307,15 +1410,67 @@ impl Voice {
         picked.iter().map(promise).collect()
     }
 
-    /// What was taught of going on from one word to the next.
-    fn told(&self, before: Token, token: Token) -> f64 {
+    /// What a remark comes to for whoever answers it.
+    fn hears(&self, moment: &Moment<'_>) -> Heard {
+        let words: BTreeSet<Token> = self
+            .tokens(moment, moment.text)
+            .into_iter()
+            .flatten()
+            .collect();
+        let share = LISTENED / (words.len().max(1) as f64).sqrt();
+        let mut calls_for: HashMap<Token, f64> = HashMap::new();
+        for after in words.iter().filter_map(|w| self.listened.get(w)) {
+            for (&token, &w) in after {
+                *calls_for.entry(token).or_default() += share * f64::from(w);
+            }
+        }
+        let (mut draws, mut all) = (0.0, 0.0);
+        for token in self.spoken(moment.text) {
+            let Some(tones) = self.tones.get(token as usize) else {
+                continue;
+            };
+            let met = f64::from(tones[DREW].count.max(1));
+            let tells = (f64::from(self.replies.max(1)) / met).ln().max(0.0);
+            draws += tells * tones[DREW].lean(&self.usual_tones[DREW], DRAWS_DOUBT)[0];
+            all += tells;
+        }
+        let reads = f64::from(moment.felt.v) - 128.0;
+        Heard {
+            words,
+            calls_for,
+            // People answer much more evenly than they are spoken to.
+            glad: reads / 100.0 + draws / f64::max(all, 1e-9) / 10.0,
+        }
+    }
+
+    /// How well a word suits the feeling of a remark, by the feelings it has
+    /// answered before: above 0 if they were alike, below if opposite.
+    fn tone(&self, token: Token, heard: &Heard) -> Option<f64> {
+        let tone = &self.tones.get(token as usize)?[ANSWERED];
+        let lean = || tone.lean(&self.usual_tones[ANSWERED], ANSWERS_DOUBT)[0];
+        (tone.count >= TONE_LEAST).then(|| lean() / 20.0 * heard.glad)
+    }
+
+    /// How well the words of a reply suit the feeling of the remark.
+    pub fn attuned(&self, moment: &Moment<'_>, text: &str) -> f64 {
+        let heard = self.hears(moment);
+        let words: BTreeSet<Token> = self.tokens(moment, text).into_iter().flatten().collect();
+        let tones: Vec<f64> = words.iter().filter_map(|&t| self.tone(t, &heard)).collect();
+        tones.iter().sum::<f64>() / tones.len().max(1) as f64
+    }
+
+    /// What was taught of going on from one word to the next in answer to
+    /// what was heard, and how well the next suits the feeling of it.
+    fn told(&self, before: Token, token: Token, heard: &Heard) -> f64 {
         let of = |m| self.taught.get(&m).map_or(0.0, |&w| f64::from(w));
-        let word = if token == STOP {
-            0.0
+        let (word, tone) = if token == STOP {
+            (0.0, 0.0)
         } else {
-            of((ALONE, token))
+            let called = heard.calls_for.get(&token).copied().unwrap_or(0.0);
+            let tone = self.tone(token, heard).unwrap_or(0.0);
+            (of((ALONE, token)) + called, tone)
         };
-        self.fluency.taught * (word + of((before, token)))
+        self.fluency.taught * (word + of((before, token))) + self.fluency.tone * tone
     }
 
     fn worth(&self, given: f64, alone: f64, words: usize) -> f64 {
@@ -1355,15 +1510,21 @@ impl Voice {
         out
     }
 
-    fn went(&self, makings: &BTreeSet<(Token, Token)>) -> f64 {
-        let all = makings.iter().filter_map(|m| self.taught.get(m));
-        all.map(|&w| f64::from(w)).sum::<f64>() / (makings.len().max(1) as f64).sqrt()
+    fn went(&self, makings: &BTreeSet<(Token, Token)>, heard: &Heard) -> f64 {
+        let each = makings.iter().map(|making| {
+            let called = match making {
+                (ALONE, t) => heard.calls_for.get(t).copied().unwrap_or(0.0),
+                _ => 0.0,
+            };
+            called + self.taught.get(making).map_or(0.0, |&w| f64::from(w))
+        });
+        each.sum::<f64>() / (makings.len().max(1) as f64).sqrt()
     }
 
-    /// How well the words and joins of a reply have gone over before, by
-    /// what the mind was told of its own replies.
+    /// How well the words and joins of a reply have gone over before, after
+    /// a remark with these words, by what the mind was told of its replies.
     pub fn taught(&self, moment: &Moment<'_>, text: &str) -> f64 {
-        self.went(&self.makings(moment, text))
+        self.went(&self.makings(moment, text), &self.hears(moment))
     }
 
     /// What marks on several replies to one moment change: words and joins of
@@ -1377,12 +1538,13 @@ impl Voice {
         drafts: &[Marked],
         worth: &[f64],
         rate: f64,
-    ) -> (Vec<(Token, Token, f32)>, Vec<f64>) {
+    ) -> (Changes, Vec<f64>) {
         let deserves = |d: &Marked| match (d.good, d.best) {
             (true, true) => 1.0,
             (true, false) => MERELY_GOOD,
             (false, _) => 0.0,
         };
+        let heard = self.hears(moment);
         let deserved: f64 = drafts.iter().map(deserves).sum();
         let makings: Vec<_> = drafts
             .iter()
@@ -1391,7 +1553,7 @@ impl Voice {
         let all: Vec<f64> = makings
             .iter()
             .zip(worth)
-            .map(|(m, w)| w + self.went(m))
+            .map(|(m, w)| w + self.went(m, &heard))
             .collect();
         let most = all.iter().copied().fold(f64::MIN, f64::max);
         let shares: Vec<f64> = all.iter().map(|x| (x - most).exp()).collect();
@@ -1403,29 +1565,49 @@ impl Voice {
             moves.push(wanted - share / whole);
             let by = rate * (wanted - share / whole) / (makings.len().max(1) as f64).sqrt();
             for &making in makings {
-                let held = self.taught.get(&making).copied().unwrap_or(0.0);
-                *changes.entry(making).or_default() += by - rate * FORGET * f64::from(held);
-            }
-            for word in &draft.wrong {
-                if let Some(&t) = self.ids.get(&word.to_lowercase()) {
-                    *changes.entry((ALONE, t)).or_default() -= rate * CROSSED;
-                }
+                *changes.entry(making).or_default() += by;
             }
         }
-        let changes = changes.into_iter().map(|((a, b), by)| (a, b, by as f32));
-        (changes.collect(), moves)
+        let forgets = |held: Option<&f32>| rate * FORGET * held.map_or(0.0, |&w| f64::from(w));
+        let share = LISTENED / (heard.words.len().max(1) as f64).sqrt();
+        let mut listened = Vec::new();
+        for (&(_, token), by) in changes.iter().filter(|((a, _), _)| *a == ALONE) {
+            for &word in &heard.words {
+                let held = self.listened.get(&word).and_then(|after| after.get(&token));
+                listened.push((word, token, (by * share - forgets(held)) as f32));
+            }
+        }
+        for (making, by) in &mut changes {
+            *by -= forgets(self.taught.get(making));
+        }
+        for word in drafts.iter().flat_map(|d| &d.wrong) {
+            if let Some(&t) = self.ids.get(&word.to_lowercase()) {
+                *changes.entry((ALONE, t)).or_default() -= rate * CROSSED;
+            }
+        }
+        let makings = changes.into_iter().map(|((a, b), by)| (a, b, by as f32));
+        let makings = makings.collect();
+        (Changes { makings, listened }, moves)
     }
 
     /// Make the changes of a lesson worked out by `by`, which may know the
     /// words under other numbers.
-    pub fn learn(&mut self, changes: &[(Token, Token, f32)], by: Option<&[String]>) {
-        for &(a, b, change) in changes {
-            let mut to = |t: Token| match by {
-                Some(words) if t >= FIRST_WORD && t != ALONE => self.intern(&words[t as usize]),
-                _ => t,
-            };
-            let making = (to(a), to(b));
-            *self.taught.entry(making).or_default() += change;
+    pub fn learn(&mut self, changes: &Changes, by: Option<&[String]>) {
+        let mut to = |t: Token| match by {
+            Some(words) if t >= FIRST_WORD && t != ALONE => self.intern(&words[t as usize]),
+            _ => t,
+        };
+        let mut known = |changes: &[(Token, Token, f32)]| -> Vec<(Token, Token, f32)> {
+            let known = changes.iter().map(|&(a, b, by)| (to(a), to(b), by));
+            known.collect()
+        };
+        let (makings, listened) = (known(&changes.makings), known(&changes.listened));
+        for (a, b, change) in makings {
+            *self.taught.entry((a, b)).or_default() += change;
+        }
+        for (word, token, change) in listened {
+            let after = self.listened.entry(word).or_default();
+            *after.entry(token).or_default() += change;
         }
     }
 
@@ -1501,30 +1683,50 @@ impl Voice {
         parts.iter().map(gain).sum::<f64>() / parts.len() as f64
     }
 
+    /// How likely each step from two words to the next is in a reply, by
+    /// logarithm, sentence by sentence.
+    fn joins(&self, moment: &Moment<'_>, text: &str) -> Vec<Vec<f64>> {
+        let (mut a, mut b) = (TURN, TURN);
+        let mut out = vec![Vec::new()];
+        for token in self.tokens(moment, text) {
+            let token = token.unwrap_or(ALONE);
+            let met = |f: Option<&Followers>| {
+                f.map_or((0.0, 0.0), |f| {
+                    let n = f.next.get(&token).map_or(0, |s| s.count);
+                    (f64::from(n), f64::from(f.total))
+                })
+            };
+            let (n, all) = met(self.one.get(&b));
+            let one = (n + JOIN_DOUBT * RARE) / (all + JOIN_DOUBT);
+            let (n, all) = met(self.two.get(&(a, b)));
+            let two = (n + JOIN_DOUBT * one) / (all + JOIN_DOUBT);
+            out.last_mut().expect("never empty").push(two.ln());
+            if opens(token) {
+                out.push(Vec::new());
+            }
+            (a, b) = (b, token);
+        }
+        out.retain(|sentence| !sentence.is_empty());
+        out
+    }
+
     /// How well a reply holds together: the log-likelihood of its least
     /// likely step from two words to the next. A sentence is as sound as its
     /// weakest join, and "look at!" is one bad join among good ones.
     pub fn holds(&self, moment: &Moment<'_>, text: &str) -> f64 {
-        let (mut a, mut b) = (TURN, TURN);
-        let mut weakest = 0.0f64;
-        {
-            for token in self.tokens(moment, text) {
-                let token = token.unwrap_or(ALONE);
-                let met = |f: Option<&Followers>| {
-                    f.map_or((0.0, 0.0), |f| {
-                        let n = f.next.get(&token).map_or(0, |s| s.count);
-                        (f64::from(n), f64::from(f.total))
-                    })
-                };
-                let (n, all) = met(self.one.get(&b));
-                let one = (n + JOIN_DOUBT * RARE) / (all + JOIN_DOUBT);
-                let (n, all) = met(self.two.get(&(a, b)));
-                let two = (n + JOIN_DOUBT * one) / (all + JOIN_DOUBT);
-                weakest = weakest.min(two.ln());
-                (a, b) = (b, token);
-            }
-        }
-        weakest
+        let joins = self.joins(moment, text);
+        joins.into_iter().flatten().fold(0.0, f64::min)
+    }
+
+    /// How worn the most worn sentence of a reply is: how often it would
+    /// have come up by itself in everything heard, by logarithm, and 0 if
+    /// never. No sentence is kept to tell this by. It is what the steps from
+    /// word to word come to, so a saying shows itself.
+    pub fn worn(&self, moment: &Moment<'_>, text: &str) -> f64 {
+        let heard = f64::from(self.replies.max(1)).ln();
+        let joins = self.joins(moment, text);
+        let come_up = joins.iter().map(|s| heard + s.iter().sum::<f64>());
+        come_up.fold(0.0, f64::max)
     }
 
     /// Up to `limit` replies to a moment with how well each answers it,
@@ -1549,6 +1751,7 @@ impl Voice {
         }
         let value = given(moment.text, moment.names);
         let gains = Gains::new(self, moment, value.as_deref());
+        let heard = self.hears(moment);
         let conversing = !gains.cues.is_empty();
         let start = if conversing { TURN } else { START };
         let mut live = vec![Path {
@@ -1606,7 +1809,7 @@ impl Voice {
                         continue;
                     }
                     let (given, alone) = (path.given + with.ln(), path.alone + without.ln());
-                    let taught = self.told(b, next.token);
+                    let taught = self.told(b, next.token, &heard);
                     if next.token == STOP {
                         let worth = self.worth(given + path.whole + taught, alone, n - 1);
                         done.push((worth + tells(&path.tokens), path.tokens[2..].to_vec()));
@@ -1793,6 +1996,66 @@ mod tests {
         voice.speak(&moment, 3).into_iter().map(|d| d.1).collect()
     }
 
+    /// Five hundred words that each answer glad or sorry remarks, and five
+    /// hundred that each draw glad or sorry replies. Every one has to be
+    /// known for what it is, though a remark with a drawing word in it reads
+    /// as nothing much, and as well after being learned in two halves and
+    /// saved.
+    #[test]
+    fn words_learn_the_feelings_they_answer_and_draw() {
+        let at = |v| Vadugwi {
+            v,
+            ..Vadugwi::NEUTRAL
+        };
+        let names = Names::new();
+        let (mut whole, mut half, mut rest) =
+            (Voice::default(), Voice::default(), Voice::default());
+        for round in 0..20 {
+            let part = if round < 10 { &mut half } else { &mut rest };
+            for n in 0..500_u32 {
+                let glad = n.is_multiple_of(2);
+                let (felt, reads) = if glad { (190, 160) } else { (70, 100) };
+                for voice in [&mut whole, &mut *part] {
+                    let answer = format!("answer{n}x");
+                    voice.reply(None, "so", at(felt), &answer, at(128), &names);
+                    let draw = format!("draw{n}x");
+                    voice.reply(None, &draw, at(128), "right", at(reads), &names);
+                }
+            }
+        }
+        half.absorb(&rest);
+        let mut packed = Pack::default();
+        half.pack(&mut packed);
+        let again = Voice::unpack(&mut Unpack(&packed.0), 8).unwrap();
+        let pull = HashMap::new();
+        for n in 0..500_u32 {
+            let attuned = |voice: &Voice, said: &str, v: u8, reply: u32| {
+                let moment = Moment {
+                    text: said,
+                    felt: at(v),
+                    earlier: None,
+                    pull: &pull,
+                    own_name: None,
+                    names: &names,
+                };
+                voice.attuned(&moment, &format!("answer{reply}x"))
+            };
+            let side = if n.is_multiple_of(2) { 1.0 } else { -1.0 };
+            for v in [30, 90, 160, 220] {
+                let to = if v > 128 { side } else { -side };
+                assert!(attuned(&whole, "hm", v, n) * to > 0.0, "{n} at {v}");
+            }
+            let draws = format!("draw{n}x");
+            for reply in [0, 1] {
+                let to = if reply == 0 { side } else { -side };
+                let felt = attuned(&whole, &draws, 128, reply);
+                assert!(felt * to > 0.0, "{draws} {reply} {felt}");
+                let same = attuned(&again, &draws, 128, reply);
+                assert!((felt - same).abs() < 1e-9, "{felt} {same}");
+            }
+        }
+    }
+
     /// "It is" tells, "what is it" asks, with or without the mark, and the
     /// two are not run together into "I'm not sure what is it?".
     #[test]
@@ -1808,7 +2071,14 @@ mod tests {
             ("Look at this", "Where is it?"),
         ] {
             for _ in 0..8 {
-                voice.reply(None, before, Vadugwi::NEUTRAL, text, &names);
+                voice.reply(
+                    None,
+                    before,
+                    Vadugwi::NEUTRAL,
+                    text,
+                    Vadugwi::NEUTRAL,
+                    &names,
+                );
             }
         }
         let asks = |text: &str| voice.asks(&parse(text)[0].0);
@@ -1849,14 +2119,23 @@ mod tests {
                 &format!("My name is {name}."),
                 at(128),
                 &format!("Nice to meet you, {name}!"),
+                at(128),
                 &names,
             );
-            voice.reply(None, "How are you?", at(128), "I'm well, thanks!", &names);
+            voice.reply(
+                None,
+                "How are you?",
+                at(128),
+                "I'm well, thanks!",
+                at(128),
+                &names,
+            );
             voice.reply(
                 None,
                 "My dog ran off",
                 at(60),
                 "I'm sorry to hear that.",
+                at(100),
                 &names,
             );
             voice.reply(
@@ -1864,6 +2143,7 @@ mod tests {
                 "My dog came home",
                 at(200),
                 "I'm glad to hear that!",
+                at(180),
                 &names,
             );
         }
@@ -1893,7 +2173,14 @@ mod tests {
                     format!("Do you have any {thing} and some {other} for the shop?"),
                     "Who said that you have to go?".to_owned(),
                 ] {
-                    voice.reply(None, "Come in", Vadugwi::NEUTRAL, &text, &names);
+                    voice.reply(
+                        None,
+                        "Come in",
+                        Vadugwi::NEUTRAL,
+                        &text,
+                        Vadugwi::NEUTRAL,
+                        &names,
+                    );
                 }
             }
         }
@@ -1926,7 +2213,7 @@ mod tests {
         voice.fade(2);
         let mut packed = Pack::default();
         voice.pack(&mut packed);
-        let again = Voice::unpack(&mut Unpack(&packed.0), 7).unwrap();
+        let again = Voice::unpack(&mut Unpack(&packed.0), 8).unwrap();
         let mut joined = Voice::default();
         joined.absorb(&again);
         let text = "Do you have any rope and some tea for the shop?";

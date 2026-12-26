@@ -31,17 +31,31 @@ The public site runs the voice of 2026-12-25 with a newer page. The voice in
 this tree is newer and is NOT live: it has not met its goal yet. The goal,
 the numbers so far and the work still open are in the GitHub issues.
 
-- **Choosing.** A finished reply is chosen by `Composed::worth`: how the whole
-  of it answers (`Voice::answering`, the mean lift of each two neighbouring
-  words, or of the word alone where the two were rarely side by side), its
-  weakest join (`Voice::holds`), how its feeling suits, and where it leaves the
-  listener. This replaces `fit + 0.1 suits + 0.3 steers` described below.
+- **Choosing.** A finished reply is chosen by `Composed::worth`, a sum of learned
+  weights: how the whole of it answers (`Voice::answering`), how likely it was
+  to be put together, what a tutor taught of its words (`Voice::taught`), how
+  its words suit the feeling of the remark (`Voice::attuned`), how worn it is
+  (`Voice::worn`), how many sentences it runs to, whether it asks something
+  back, how its feeling suits, and where it leaves the listener. The weights
+  were fitted on tutors' marks (`mind.rs`), each part of the lessons judged by
+  what the rest taught.
+- **Tutoring.** `examples/tutor.rs` reads lessons: a remark, then replies marked
+  `* ` best, `+ ` good or `- ` bad, with the wrong words after a tab. Marks change
+  three weights: a word, a join of two words, and a word of a reply after a
+  word of the remark. No reply is stored. The marks came from language-model
+  agents reading drafts; the judge that measures is another model.
+- **Tones.** `tone.rs` keeps, for every word, the average VADUGWI of the remarks it
+  answered and of the replies it drew. "Amazing" answers glad people and "tough"
+  sad ones. Only valence is weighed so far.
 - **Kinds.** `shape.rs` sorts words by the words beside them and counts which
   kinds follow which. It is used for sentence shape only, not for meaning.
 - **Measuring.** A blind reader (a local language model, used only as an outside
   judge) says whether a reply fits. Final test sets are kept sealed; nothing is
   tuned on them.
-- **Tried, and what came of it.** Scoring drafts by all seven channels of the
+- **Tried, and what came of it.** Hearing the same good example chats ten times
+  over: no better, and it recites. A mind raised on games and stream chat as
+  well: no better. Taking points only from words that go against the feeling: no
+  gain; averaging over all words gains. Scoring drafts by all seven channels of the
   remarks their words usually answer: good news 71 to 85% fitting, bad news 74
   to 79%, insults 45 to 35%, all together 67.0 to 67.2% (cross-checked on 2,626
   judged drafts, chosen offline, so higher than live replies score). Using the

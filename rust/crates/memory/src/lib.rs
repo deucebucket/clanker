@@ -20,6 +20,7 @@ mod passages;
 mod shape;
 mod store;
 mod tagger;
+mod tone;
 mod voice;
 mod web;
 
