@@ -44,6 +44,10 @@ ROLE_WORDS = {
         "he", "him", "his", "hes", "she", "her", "hers", "shes",
         "it", "its",
         "we", "us", "our", "were", "weve",
+        "you're", "you've", "you'd", "you'll", "yourselves",
+        "they're", "they've", "they'd", "they'll",
+        "he's", "he'd", "he'll", "she's", "she'd", "she'll",
+        "we've",
         "someone", "somebody", "everyone", "everybody", "anyone", "anybody",
     }),
     "RELATION_REF": frozenset({

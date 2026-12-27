@@ -19,30 +19,33 @@ const REST: f64 = 0.2;
 const NO_REPEAT: usize = 4;
 /// Replies put together and read before one is chosen.
 const DRAFTS: usize = 24;
-// What drafts are chosen by was learned from a tutor's marks on 10,000 of
-// them after 1,000 remarks, each fifth judged by what the rest taught.
+// What drafts are chosen by was fitted on 1,171 blind comparisons with an
+// older voice, and then between good replies to everyday remarks and good
+// replies to feelings, on sets that no final test uses.
 
 /// How much it counts that the whole of a draft answers what was said.
-const ANSWERS: f64 = 0.67;
+const ANSWERS: f64 = 0.64;
 /// How much it counts that a draft holds together at its weakest join. It
 /// tells the mind's own sentences from recited ones, and not good from bad.
-const HOLDS: f64 = 0.0;
-/// How much it counts how replies with a draft's words and joins went over.
-const TAUGHT: f64 = 0.3;
+const HOLDS: f64 = 0.13;
+/// How much it counts how replies with a draft's words and joins went over,
+/// whatever they answered. More of this and it hides behind what does after
+/// anything: "Really?", "Why do you think that?"
+const TAUGHT: f64 = 0.2;
+/// How much it counts how its words went over after the words of the remark.
+const CALLED: f64 = 1.0;
 /// How much it counts that a draft is worn.
-const WORN: f64 = -0.1;
+const WORN: f64 = -0.2;
 /// How much it counts that the words of a draft suit the feeling of the
 /// remark, by the feelings they have answered before.
-const ATTUNED: f64 = 0.75;
+const ATTUNED: f64 = 1.5;
 /// How much it counts that a draft says more, by the logarithm of its words.
 /// Most of what is weighed is an average, so without this a mind that has
 /// been corrected learns to say next to nothing.
-const SAYS: f64 = 0.2;
+const SAYS: f64 = 0.44;
 /// How much each sentence after the first counts: one good thought is
 /// oftener spoiled than helped by another.
-const MORE: f64 = -0.41;
-/// How much it counts that a draft asks something back.
-const ASKS: f64 = 0.19;
+const MORE: f64 = -0.1;
 /// How much the first round over a tutor's lessons changes. Each later round
 /// changes less.
 const LESSON: f64 = 0.5;
@@ -50,15 +53,13 @@ const LESSON: f64 = 0.5;
 const LENGTH: f64 = 0.2;
 /// How much it still counts, among finished drafts, how likely a draft was to
 /// be put together.
-const FIT: f64 = 0.29;
-/// How much it counts that a draft feels the way people usually answer.
-const SUITS: f64 = 0.07;
+const FIT: f64 = 0.13;
 /// How much it counts that a draft leaves someone who is off level nearer the
 /// aim, per hundred points nearer. In 143,857 three-turn runs of real
 /// conversation people were better after a warmer reply. On 2,000 remarks the
 /// words with both of these pick the real reply out of ten 51% of the time,
 /// against 52% by words alone: the price of steering.
-const STEER: f64 = 0.3;
+const STEER: f64 = 0.32;
 /// How far off level, in points, counts as needing all the help there is.
 const NEED: f64 = 100.0;
 /// Words brought to mind for a reply.
@@ -93,6 +94,8 @@ pub struct Composed {
     pub holds: f64,
     /// How replies with its words and joins went over before.
     pub taught: f64,
+    /// The same of its words after these words of what was said.
+    pub called: f64,
     /// How worn it is: how often it would have come up by itself.
     pub worn: f64,
     /// How well its words suit the feeling of what was said, by the feelings
@@ -158,15 +161,14 @@ impl Composed {
     pub fn worth(&self) -> f64 {
         ANSWERS * self.answers
             + HOLDS * self.holds
-            + SUITS * self.suits
             + STEER * self.steers
             + FIT * self.fit
             + TAUGHT * self.taught
+            + CALLED * self.called
             + WORN * self.worn
             + ATTUNED * self.attuned
             + SAYS * says(&self.text)
             + MORE * (sentences(&self.text) - 1.0)
-            + ASKS * f64::from(u8::from(self.text.contains('?')))
     }
 }
 
@@ -186,6 +188,8 @@ pub struct Reply {
     pub wanted: Option<Vadugwi>,
     /// What was made of the remark: its feeling, and each word's class.
     pub heard: Reading,
+    /// How it landed on the mind, to whom "you" is itself.
+    pub landed: Reading,
     /// The speaker's tracked state after saying it.
     pub speaker: Vadugwi,
     /// The mind's own state after hearing it.
@@ -335,7 +339,8 @@ impl<R: Reader> Mind<R> {
                 .observe(prior.last_heard, *told, heard.felt, &Params::default());
             self.relearn();
         }
-        self.own = receive(self.rested(), heard.felt, &self.own_params);
+        let landed = self.reader.lands(text)?;
+        self.own = receive(self.rested(), landed.felt, &self.own_params);
         self.people.insert(
             who.to_owned(),
             Person {
@@ -412,6 +417,7 @@ impl<R: Reader> Mind<R> {
             recalled,
             wanted,
             heard,
+            landed,
             speaker,
             own: self.own,
         })
@@ -468,6 +474,7 @@ impl<R: Reader> Mind<R> {
             answers: 0.0,
             holds: 0.0,
             taught: 0.0,
+            called: 0.0,
             worn: 0.0,
             attuned: 0.0,
         })
@@ -481,10 +488,12 @@ impl<R: Reader> Mind<R> {
         fit: f64,
         text: String,
     ) -> io::Result<Composed> {
+        let [taught, called] = self.store.taught(cue, &text);
         Ok(Composed {
             answers: self.store.answering(cue, &text),
             holds: self.store.holds(cue, &text),
-            taught: self.store.taught(cue, &text),
+            taught,
+            called,
             worn: self.store.worn(cue, &text),
             attuned: self.store.attuned(cue, &text),
             ..self.draft(listener, cue.felt, fit, text)?
@@ -513,7 +522,7 @@ impl<R: Reader> Mind<R> {
             let mut worth = Vec::new();
             for draft in &lesson.drafts {
                 let weighed = self.weighed(felt, &cue, 0.0, draft.text.clone())?;
-                worth.push(weighed.worth() - TAUGHT * weighed.taught);
+                worth.push(weighed.worth() - TAUGHT * weighed.taught - CALLED * weighed.called);
             }
             ready.push((cue, &lesson.drafts, worth));
         }

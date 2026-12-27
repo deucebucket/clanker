@@ -80,7 +80,10 @@ _UNIVERSAL_ADDRESS = {
     "folks", "y'all", "yall", "ladies", "gentlemen",
 }
 
-_SECOND_PERSON = {"you", "your", "yours", "yourself", "yourselves"}
+_SECOND_PERSON = {
+    "you", "your", "yours", "yourself", "yourselves",
+    "youre", "youve", "youd", "youll", "you're", "you've", "you'd", "you'll",
+}
 
 _ABSENCE_MARKERS = {"without", "havent", "haven't", "hasnt", "hasn't"}
 _ABSENCE_FOLLOWERS = {"had", "been", "felt", "seen", "gotten", "experienced"}
@@ -190,7 +193,8 @@ def tokenize(context: dict) -> dict:
     Reads: context["text"]
     Writes: context["words"]
     """
-    text = context["text"]
+    # Phones type a curly apostrophe; "I\u2019m" is "I'm".
+    text = context["text"].replace("\u2019", "'")
     words = text.split()
     if not words:
         context["words"] = []
@@ -426,11 +430,12 @@ def classify(context: dict) -> dict:
             perspective = "bystander"
 
     # Perspective remapping
+    # Only "you" is the one spoken to. A third person stays someone else.
     if perspective == "listener":
         for wr in roles:
             if wr.role == "SELF_REF":
                 wr.role = "OTHER_REF"
-            elif wr.role == "OTHER_REF":
+            elif wr.role == "OTHER_REF" and _clean(wr.word) in _SECOND_PERSON:
                 wr.role = "SELF_REF"
     elif perspective == "bystander":
         if has_universal:
@@ -619,7 +624,7 @@ def interpret_context(context: dict) -> dict:
     _THIRD_PERSON = {"he", "she", "they", "it", "his", "her", "its", "their",
                      "him", "them"}
     _FIRST_PERSON = {"i", "im", "ive", "my", "me", "we", "us", "our"}
-    _SECOND_PERSON = {"you", "your", "youre"}
+    _SECOND_PERSON = {"you", "your", "youre", "you're"}
     _LITERARY_VERBS = {"seized", "seizing", "walked", "strode", "gazed",
                        "muttered", "exclaimed", "remarked", "observed",
                        "whispered", "cried", "replied", "declared"}
@@ -814,7 +819,7 @@ def compute_coefficients(context: dict) -> dict:
     detector = StructureDetector()
     structures = detector.detect_all(roles)
 
-    force_flow = resolve_force_flow(roles)
+    force_flow = resolve_force_flow(roles, heard=context.get("perspective") == "listener")
     flow_mods = compute_flow_modifiers(force_flow)
 
     context["structures"] = structures

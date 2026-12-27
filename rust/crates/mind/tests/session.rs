@@ -446,9 +446,8 @@ fn what_is_right_after_one_remark_can_be_wrong_after_another() {
                 let reply = mind.hear(&who, remark).unwrap();
                 let taught = |a: &str| {
                     let draft = reply.drafts.iter().find(|d| d.text == a);
-                    draft
-                        .unwrap_or_else(|| panic!("{a} {:?}", reply.drafts))
-                        .taught
+                    let draft = draft.unwrap_or_else(|| panic!("{a} {:?}", reply.drafts));
+                    draft.taught + draft.called
                 };
                 let gap = taught(answers[good]) - taught(answers[1 - good]);
                 assert!(gap > 0.1, "{when} {remark} {gap}");
@@ -458,4 +457,24 @@ fn what_is_right_after_one_remark_can_be_wrong_after_another() {
     check(&mut mind, "before");
     mind.close().unwrap();
     check(&mut open(&path, Disposition::EVEN, false), "after");
+}
+
+/// What is said to the mind is about it when it says "you", and only then.
+#[test]
+fn you_is_the_mind_itself() {
+    let worth_after = |remark: &str| {
+        let path = fresh("receiver.words");
+        let mut mind = open(&path, Disposition::EVEN, false);
+        mind.hear("someone", remark).unwrap();
+        mind.own().w
+    };
+    for word in ["useless", "stupid", "worthless", "pathetic"] {
+        let own = worth_after(&format!("you're {word}"));
+        for other in ["he is", "I am"] {
+            let theirs = worth_after(&format!("{other} {word}"));
+            assert!(own < theirs, "you're {word}: {own}, {other}: {theirs}");
+        }
+    }
+    let (own, theirs) = (worth_after("you are so kind"), worth_after("he is so kind"));
+    assert!(own > theirs, "{own} {theirs}");
 }

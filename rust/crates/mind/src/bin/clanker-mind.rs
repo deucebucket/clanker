@@ -486,7 +486,7 @@ fn serve(stream: TcpStream, shared: &Shared) -> io::Result<()> {
             let reply = mind.hear(&who, text)?;
             let used = meter.read();
             hold(&shared.tally).add(&used);
-            let parts = list(reply.heard.words.iter().map(|w| {
+            let parts = list(reply.landed.words.iter().map(|w| {
                 let seen = mind.memory().entry(&w.word).map_or(0, |e| e.weight);
                 format!(
                     "[{},{},{seen},{}]",

@@ -675,8 +675,9 @@ impl MemoryStore {
         self.all.voice.holds(&self.moment(cue, &pull), reply)
     }
 
-    /// How well the words and joins of a reply have gone over before.
-    pub fn taught(&self, cue: &Cue<'_>, reply: &str) -> f64 {
+    /// How well the words and joins of a reply have gone over before: after
+    /// anything, and beyond that after a remark with these words.
+    pub fn taught(&self, cue: &Cue<'_>, reply: &str) -> [f64; 2] {
         let pull = HashMap::new();
         self.all.voice.taught(&self.moment(cue, &pull), reply)
     }

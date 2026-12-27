@@ -51,8 +51,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         for d in &reply.drafts {
             println!(
-                "    {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}  {}",
-                d.fit, d.answers, d.holds, d.suits, d.steers, d.taught, d.worn, d.attuned, d.text
+                "    {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}  {}",
+                d.fit,
+                d.answers,
+                d.holds,
+                d.suits,
+                d.steers,
+                d.taught,
+                d.worn,
+                d.attuned,
+                d.called,
+                d.text
             );
         }
     }

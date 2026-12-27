@@ -84,6 +84,8 @@ const ANSWERS_DOUBT: f64 = 30.0;
 const DRAWS_DOUBT: f64 = 60.0;
 /// Times a word must have answered something before its tone means anything.
 const TONE_LEAST: u32 = 8;
+/// Words up to which a sentence is too short to be a recital.
+const BRIEF: usize = 4;
 /// What a word loses for being crossed out.
 const CROSSED: f64 = 0.1;
 
@@ -190,7 +192,7 @@ impl Default for Fluency {
             picked: 0.5,
             earlier: 0.35,
             taught: 1.0,
-            tone: 0.0,
+            tone: 0.5,
         }
     }
 }
@@ -1510,20 +1512,23 @@ impl Voice {
         out
     }
 
-    fn went(&self, makings: &BTreeSet<(Token, Token)>, heard: &Heard) -> f64 {
-        let each = makings.iter().map(|making| {
-            let called = match making {
-                (ALONE, t) => heard.calls_for.get(t).copied().unwrap_or(0.0),
-                _ => 0.0,
-            };
-            called + self.taught.get(making).map_or(0.0, |&w| f64::from(w))
-        });
-        each.sum::<f64>() / (makings.len().max(1) as f64).sqrt()
+    /// What was taught of the words and joins of a reply, whatever they
+    /// answer, and what was taught of its words after those of the remark.
+    fn went(&self, makings: &BTreeSet<(Token, Token)>, heard: &Heard) -> [f64; 2] {
+        let mut sums = [0.0; 2];
+        for making in makings {
+            sums[0] += self.taught.get(making).map_or(0.0, |&w| f64::from(w));
+            if let (ALONE, word) = making {
+                sums[1] += heard.calls_for.get(word).copied().unwrap_or(0.0);
+            }
+        }
+        sums.map(|sum| sum / (makings.len().max(1) as f64).sqrt())
     }
 
-    /// How well the words and joins of a reply have gone over before, after
-    /// a remark with these words, by what the mind was told of its replies.
-    pub fn taught(&self, moment: &Moment<'_>, text: &str) -> f64 {
+    /// How well the words and joins of a reply have gone over before, by
+    /// what the mind was told of its replies: after anything, and beyond
+    /// that after a remark with these words.
+    pub fn taught(&self, moment: &Moment<'_>, text: &str) -> [f64; 2] {
         self.went(&self.makings(moment, text), &self.hears(moment))
     }
 
@@ -1553,7 +1558,7 @@ impl Voice {
         let all: Vec<f64> = makings
             .iter()
             .zip(worth)
-            .map(|(m, w)| w + self.went(m, &heard))
+            .map(|(m, w)| w + self.went(m, &heard).iter().sum::<f64>())
             .collect();
         let most = all.iter().copied().fold(f64::MIN, f64::max);
         let shares: Vec<f64> = all.iter().map(|x| (x - most).exp()).collect();
@@ -1721,11 +1726,13 @@ impl Voice {
     /// How worn the most worn sentence of a reply is: how often it would
     /// have come up by itself in everything heard, by logarithm, and 0 if
     /// never. No sentence is kept to tell this by. It is what the steps from
-    /// word to word come to, so a saying shows itself.
+    /// word to word come to, so a saying shows itself. Everyone says "Sounds
+    /// fun!", so only a sentence of some length can be worn.
     pub fn worn(&self, moment: &Moment<'_>, text: &str) -> f64 {
         let heard = f64::from(self.replies.max(1)).ln();
         let joins = self.joins(moment, text);
-        let come_up = joins.iter().map(|s| heard + s.iter().sum::<f64>());
+        let long = joins.iter().filter(|s| s.len() > BRIEF + 1);
+        let come_up = long.map(|s| heard + s.iter().sum::<f64>());
         come_up.fold(0.0, f64::max)
     }
 

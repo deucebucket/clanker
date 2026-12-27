@@ -106,7 +106,7 @@ def _noun_head(roles: List[WordRole], lo: int, hi: int, leftward: bool) -> int:
     return head
 
 
-def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
+def resolve_force_flow(roles: List[WordRole], heard: bool = False) -> Optional[ForceFlow]:
     """Resolve the primary force flow (SVO) from classified word roles.
 
     Scanning strategy:
@@ -114,6 +114,8 @@ def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
       2. Look LEFT for the nearest entity → actor (subject)
       3. Look RIGHT for the nearest entity → target (object)
       4. Check for negators between actor and force
+
+    `heard` is for the one spoken to: a bare command is aimed at them.
 
     Returns ForceFlow or None if no clear SVO found.
     """
@@ -197,22 +199,20 @@ def resolve_force_flow(roles: List[WordRole]) -> Optional[ForceFlow]:
     # ALSO: command tokens (getout, shutup, fuckoff) with possessive SELF_REF
     # ("get out of MY way", "shut MY door") = SELF is authority, not target.
     # The possessive "my" after a command = ownership, not victimhood.
+    commander, commanded = ("OTHER_REF", "SELF_REF") if heard else ("SELF_REF", "OTHER_REF")
     _COMMAND_TOKENS = {"shutup", "getout", "fuckoff", "backoff", "pissoff"}
     force_word_text = roles[best_force_idx].word if best_force_idx >= 0 else ""
     is_command_token = force_word_text in _COMMAND_TOKENS
 
     if is_command_token:
         # Command token always = SELF commands OTHER, regardless of possessives
-        actor_role = "SELF_REF"
-        target_role = "OTHER_REF"
+        actor_role, target_role = commander, commanded
     elif (actor_idx == -1 and target_idx == -1
             and best_force_strength >= 25 and len(roles) <= 6):
-        actor_role = "SELF_REF"
-        target_role = "OTHER_REF"
+        actor_role, target_role = commander, commanded
     elif (actor_role == "" and target_role == ""
             and best_force_strength >= 30):
-        actor_role = "SELF_REF"
-        target_role = "OTHER_REF"
+        actor_role, target_role = commander, commanded
 
     # If no actor or target resolved (even implied), give up
     if actor_role == "" and target_role == "":

@@ -8,6 +8,12 @@ use clanker_vadugwi::{Class, Phase, Reading, Sorted, Vadugwi};
 pub trait Reader {
     /// Read one piece of text.
     fn read(&mut self, text: &str) -> io::Result<Reading>;
+
+    /// How a text lands on whoever it is said to. To them "you" is the self
+    /// and "I" is someone else. Alike for a reader that cannot tell.
+    fn lands(&mut self, text: &str) -> io::Result<Reading> {
+        self.read(text)
+    }
 }
 
 /// The Python V8 sentence engine, kept running as a child process.
@@ -20,7 +26,8 @@ pub struct EngineProcess {
     stdout: BufReader<ChildStdout>,
 }
 
-/// Answers one line per line: the seven axes, then `word|CLASS|PHASE` for
+/// Answers one line per line. A line is whose view to take, a tab, and the
+/// text; the answer is the seven axes, then `word|CLASS|PHASE` for
 /// each word, all split by tabs.
 const SERVE: &str = "\
 import sys
@@ -28,7 +35,8 @@ from engine.pendulum import compute_vadug
 from engine.phase import get_phase
 for line in sys.stdin:
     try:
-        r, c = compute_vadug(line.rstrip('\\n'))
+        view, _, text = line.rstrip('\\n').partition('\\t')
+        r, c = compute_vadug(text, perspective=view)
         out = [str(x) for x in (r.v, r.a, r.d, r.u, r.g, r.w, r.i)]
         out += ['|'.join((t['word'], t['role'], get_phase(t['word']))) for t in c['trace'] if t['word']]
     except Exception:
@@ -62,13 +70,13 @@ impl EngineProcess {
     }
 }
 
-impl Reader for EngineProcess {
-    fn read(&mut self, text: &str) -> io::Result<Reading> {
+impl EngineProcess {
+    fn read_as(&mut self, view: &str, text: &str) -> io::Result<Reading> {
         let line: String = text
             .chars()
             .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
             .collect();
-        writeln!(self.stdin, "{line}")?;
+        writeln!(self.stdin, "{view}\t{line}")?;
         self.stdin.flush()?;
         let mut answer = String::new();
         self.stdout.read_line(&mut answer)?;
@@ -99,6 +107,16 @@ impl Reader for EngineProcess {
             felt: Vadugwi::from_bytes(bytes),
             words,
         })
+    }
+}
+
+impl Reader for EngineProcess {
+    fn read(&mut self, text: &str) -> io::Result<Reading> {
+        self.read_as("speaker", text)
+    }
+
+    fn lands(&mut self, text: &str) -> io::Result<Reading> {
+        self.read_as("listener", text)
     }
 }
 
