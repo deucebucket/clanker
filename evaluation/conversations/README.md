@@ -4,8 +4,9 @@ This directory is the executable contract for GitHub issue
 [#41](https://github.com/deucebucket/clanker/issues/41). Corpus version
 `conversation-v1` is compiled as one canonical JSON object per complete
 conversation. It measures the exact production code at
-`c236186b43b70c348ed36b9eaf1e8eb8976d230e`, with the engine
-change for issue #193. Generations before it measured
+`1a542682c84ce11cf5206466185556f0e3c18eae`, with the engine
+change for issue #198. Generations before it measured
+`c236186b43b70c348ed36b9eaf1e8eb8976d230e`, with the engine change for issue #193,
 `94944d47bfd3616f76fc454d56a1eda3bc825adb`, with the engine change for issue #195,
 `4270c092ba361d438bec93c6068c9a5a34e70eac`, with the engine change for issue #192,
 `5e0c7c4ab60966e39bcf10fd4c4c57aad3625cd1`, with the engine changes of PR #191, and
