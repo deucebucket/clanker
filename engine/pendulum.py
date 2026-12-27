@@ -16,6 +16,7 @@ from math import tanh, exp, log
 from typing import List, Optional, Tuple
 
 from .shared import VADUG, PersonalityVector
+from .crisis import STRUCTURE_WEIGHTS
 from .word_classifier import WordRole, classify_sentence, _clean, TIME_WORDS
 from .proximity import proximity_coefficient
 from .vocabulary import VOCABULARY
@@ -1024,6 +1025,8 @@ def accumulate_forces(context: dict) -> dict:
         # Direct push for strong forces
         total_force = abs(dv) + abs(da) + abs(dd) + abs(du) + abs(dg)
         push_strength = min(1.0, total_force / DIRECT_PUSH_TRIGGER) * DIRECT_PUSH_CAP
+        if coeff < 0 and dv < 0:
+            push_strength *= min(1.0, -coeff)
 
         push_v = push_strength * (1.0 if dv * coeff >= 0 else -1.0) * abs(dv) * FORCE_SCALE
         push_a = push_strength * (1.0 if da * coeff >= 0 else -1.0) * abs(da) * FORCE_SCALE
@@ -1514,6 +1517,31 @@ def saturate_and_clamp(context: dict) -> dict:
 # After a full stop, but not after "..." where the thought goes on.
 _SENTENCE_END = re.compile(r"(?<!\.\.)(?<=[.!?])\s+")
 
+# "I'm not sad, I'm angry" is two sentences with a comma between them, and its
+# "not" is about the first alone.
+_SUBJECT = (r"(?:i|you|he|she|it|they|we|this|that|there|my|your)"
+            r"(?:'?(?:m|re|s|ll|ve|d))?\b")
+_CLAUSE_START = re.compile(
+    r"\W*(?:(?:and|but|so|well|oh|yeah|no|yes|ok|okay|look|wow|honestly)\W+)*"
+    + _SUBJECT, re.IGNORECASE)
+_NEXT_CLAUSE = re.compile(r"(?<=[,;])\s+(?=" + _SUBJECT + r"\s+\w)", re.IGNORECASE)
+_NEGATED = re.compile(
+    r"\b(?:not|no|never|nobody|nothing|cannot|\w+n't|(?:do|does|did|is|are|was|were|ai"
+    r"|ca|wo|has|have|had|could|would|should)nt)\b", re.IGNORECASE)
+
+
+def _clauses(sentence: str) -> List[str]:
+    """A sentence, cut after each negated clause that could stand alone."""
+    found, clause = [], ""
+    for part in _NEXT_CLAUSE.split(sentence.replace("\u2019", "'")):
+        if (len(clause.split()) > 1 and _CLAUSE_START.match(clause)
+                and _NEGATED.search(clause)):
+            found.append(clause)
+            clause = part
+        else:
+            clause = f"{clause} {part}".strip()
+    return found + [clause]
+
 
 # What someone in danger says is often spread over a message: "Everyone would
 # be better off. Without me." These are looked for across all of it. Patterns
@@ -1525,7 +1553,8 @@ _ACROSS_SENTENCES = frozenset({
 })
 
 
-def _together(read: list, whole: Tuple[VADUG, dict]) -> Tuple[VADUG, dict]:
+def _together(read: list, whole: Tuple[VADUG, dict],
+              across: frozenset = _ACROSS_SENTENCES) -> Tuple[VADUG, dict]:
     """The reading of several sentences, from the reading of each.
 
     `whole` is the message read as one. It counts as one sentence more when it
@@ -1538,7 +1567,7 @@ def _together(read: list, whole: Tuple[VADUG, dict]) -> Tuple[VADUG, dict]:
     """
     alone = {m.pattern for _, meta in read for m in meta["structures"]}
     spread = [m for m in whole[1]["structures"]
-              if m.pattern in _ACROSS_SENTENCES and m.pattern not in alone]
+              if m.pattern in across and m.pattern not in alone]
     heard = read + [whole] if spread else read
 
     rest = VADUG()
@@ -1598,10 +1627,20 @@ class Pipeline:
         """
         sentences = [part for part in _SENTENCE_END.split(text) if part.strip()]
         if len(sentences) > 1:
-            return _together([self._run_sentence(part, perspective, personality)
+            return _together([self._run_clauses(part, perspective, personality)
                               for part in sentences],
                              self._run_sentence(text, perspective, personality))
-        return self._run_sentence(text, perspective, personality)
+        return self._run_clauses(text, perspective, personality)
+
+    def _run_clauses(self, text, perspective, personality):
+        whole = self._run_sentence(text, perspective, personality)
+        clauses = _clauses(text)
+        if len(clauses) == 1:
+            return whole
+        # Cutting a sentence must never hide a sign of danger it held.
+        return _together([self._run_sentence(part, perspective, personality)
+                          for part in clauses],
+                         whole, _ACROSS_SENTENCES | STRUCTURE_WEIGHTS.keys())
 
     def _run_sentence(self, text, perspective, personality):
         context = {

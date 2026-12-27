@@ -106,13 +106,17 @@ For each EMOTIONAL word, nearby modifiers change the coefficient
 coeff = 1.0
 for each nearby word:
     if AMPLIFIER:   coeff *= (1.0 + 0.965 * influence)   # boost
-    if NEGATOR:     coeff *= (1.0 - 2.464 * influence)   # flip (can go negative)
+    if NEGATOR:     coeff *= (1.0 - 2.464 * influence)   # flip (can go negative); only on words after it
     if SELF_REF:    coeff *= (1.0 + 0.466 * influence)   # personalize
     if HEDGE:       coeff *= (1.0 - 0.416 * influence)   # dampen
     if COMPRESSOR:  coeff *= (1.0 - 0.301 * influence)   # compress
 ```
 
 Cap: [-2.63, +2.63] (`COEFFICIENT_CAP`)
+
+"Not" stays within its clause: "I'm not sad, I'm angry" is read as two
+sentences. A negative word whose coefficient has flipped counts half
+(`DENIED_BAD`), since "not mad" is less mad, not overjoyed.
 
 ### Example
 

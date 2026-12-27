@@ -36,7 +36,7 @@ GENERATION_FILES = frozenset({
     "heldout_v1.jsonl", "development_v1.jsonl", "manifest_v1.json", "ROOT.sha256",
 })
 REPO_ROOT = ROOT.parent.parent
-BASELINE_CODE_COMMIT = "c236186b43b70c348ed36b9eaf1e8eb8976d230e"
+BASELINE_CODE_COMMIT = "1a542682c84ce11cf5206466185556f0e3c18eae"
 PRODUCTION_PATHS = ("clanker_lm", "engine", "clanker_engine.py")
 PRODUCTION_BINDING_FIELDS = (
     "baseline_code_commit", "production_code_sha256", "production_code_files",
