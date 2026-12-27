@@ -22,6 +22,7 @@ from .word_classifier import WordRole
 PROXIMITY_DECAY = 0.90   # champion v2: wide influence range
 INFLUENCE_CUTOFF = 0.1   # ignore influence below this
 COEFFICIENT_CAP = 2.63   # champion v2: tighter cap prevents runaway
+DENIED_BAD = 0.5         # "not mad" is not the opposite of mad, only less of it
 
 
 # ── Role modifier strengths (champion v2, genetically tuned 2026-04-03) ──
@@ -114,6 +115,8 @@ def proximity_coefficient(
             continue
 
         role = roles[i].role
+        if role == "NEGATOR" and i > target_idx:
+            continue  # "not" is about what comes after it
         distance = abs(i - target_idx)
         influence = PROXIMITY_DECAY ** distance
         if influence < INFLUENCE_CUTOFF:
@@ -210,5 +213,8 @@ def proximity_coefficient(
                 # Amplify: higher relationship G = bigger betrayal multiplier
                 betrayal_mult = (rel_g / 20.0) * influence
                 coeff *= (1.0 + betrayal_mult * 0.3)
+
+    if coeff < 0 and target_role.force and target_role.force[0] < 0:
+        coeff *= DENIED_BAD
 
     return max(-COEFFICIENT_CAP, min(COEFFICIENT_CAP, coeff))
